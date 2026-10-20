@@ -182,11 +182,12 @@ typedef struct {
     float pitch_bend;       /* semitones */
     float mod_wheel;        /* 0..1 */
 
-    /* chorus delay lines (stereo) */
-    float cho_l[CHORUS_MAXDL];
-    float cho_r[CHORUS_MAXDL];
+    /* BBD chorus: one mono delay line, two modulated stereo taps */
+    float cho_buf[CHORUS_MAXDL];
     int   cho_w;
     float cho_ph;
+    float cho_in_z;          /* BBD input band-limit */
+    float cho_lp_l, cho_lp_r;/* reconstruction LP per side */
 
     uint32_t grng;
 } synth_t;
@@ -481,27 +482,43 @@ static void render_block(void *instance, int16_t *out_lr, int frames) {
 
         mix *= s->vca_level * (0.9f / N_VOICES) * 3.0f;
 
-        /* ---- global chorus (TODO(faithful): BBD companding/voicing) ---- */
+        /* ---- global BBD stereo chorus ----
+         * Roland BBD-chorus model: the input is band-limited (BBD bandwidth),
+         * written to a mono delay line, and read by two taps swept by a TRIANGLE
+         * LFO in quadrature. One wet side is phase-inverted for a wide image, and
+         * a reconstruction LP rolls off the BBD clock/high end. Mode I is the
+         * authentic single JX mode; Mode II is a deeper/faster variant. */
         float l = mix, r = mix;
         if (s->chorus != CHO_OFF) {
-            float rate = (s->chorus == CHO_II) ? 0.9f : 0.5f;
-            float depth = (s->chorus == CHO_II) ? 320.0f : 180.0f; /* samples p-p */
+            const float base  = 265.0f;                                   /* ~6 ms */
+            float rate  = (s->chorus == CHO_II) ? 0.82f : 0.50f;          /* Hz */
+            float depth = (s->chorus == CHO_II) ? 150.0f : 70.0f;         /* samples */
+
+            /* BBD input band-limit (~7 kHz one-pole) */
+            s->cho_in_z += 0.63f * (mix - s->cho_in_z);
+            s->cho_buf[s->cho_w] = s->cho_in_z;
+
             s->cho_ph += rate / SAMPLE_RATE;
             if (s->cho_ph >= 1.0f) s->cho_ph -= 1.0f;
-            float m1 = (sinf(TWO_PI * s->cho_ph) * 0.5f + 0.5f);
-            float m2 = (sinf(TWO_PI * s->cho_ph + 2.1f) * 0.5f + 0.5f);
-            float d1 = 120.0f + depth * m1;
-            float d2 = 120.0f + depth * m2;
-            s->cho_l[s->cho_w] = mix; s->cho_r[s->cho_w] = mix;
-            float rl = s->cho_w - d1; while (rl < 0) rl += CHORUS_MAXDL;
-            float rr = s->cho_w - d2; while (rr < 0) rr += CHORUS_MAXDL;
+            float p2 = s->cho_ph + 0.25f; if (p2 >= 1.0f) p2 -= 1.0f;
+            float triL = 2.0f * fabsf(2.0f * s->cho_ph - 1.0f) - 1.0f;    /* -1..1 */
+            float triR = 2.0f * fabsf(2.0f * p2 - 1.0f) - 1.0f;
+
+            float dL = base + depth * (triL * 0.5f + 0.5f);
+            float dR = base + depth * (triR * 0.5f + 0.5f);
+            float rl = s->cho_w - dL; while (rl < 0) rl += CHORUS_MAXDL;
+            float rr = s->cho_w - dR; while (rr < 0) rr += CHORUS_MAXDL;
             int il = (int)rl; float fl = rl - il;
             int ir = (int)rr; float fr = rr - ir;
-            float sl = lerpf(s->cho_l[il], s->cho_l[(il + 1) % CHORUS_MAXDL], fl);
-            float sr = lerpf(s->cho_r[ir], s->cho_r[(ir + 1) % CHORUS_MAXDL], fr);
+            float wl = lerpf(s->cho_buf[il], s->cho_buf[(il + 1) % CHORUS_MAXDL], fl);
+            float wr = lerpf(s->cho_buf[ir], s->cho_buf[(ir + 1) % CHORUS_MAXDL], fr);
+            /* reconstruction LP */
+            s->cho_lp_l += 0.63f * (wl - s->cho_lp_l);
+            s->cho_lp_r += 0.63f * (wr - s->cho_lp_r);
             s->cho_w = (s->cho_w + 1) % CHORUS_MAXDL;
-            l = mix * 0.6f + sl * 0.7f;
-            r = mix * 0.6f + sr * 0.7f;
+
+            l = mix * 0.7f + s->cho_lp_l * 0.7f;
+            r = mix * 0.7f - s->cho_lp_r * 0.7f;   /* invert wet R for width */
         }
 
         /* output stage: soft limit (transparent when quiet, tames stacked-voice
