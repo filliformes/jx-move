@@ -31,6 +31,16 @@
 #define TWO_PI        6.28318530717958647692f
 #define CHORUS_MAXDL  2048          /* samples (~46ms @44.1k) */
 
+/* DCO oscillator quality */
+#define OSC_OS        2             /* oscillator oversampling factor */
+#define JX_PULSE_W    0.22f         /* JX "pulse" duty (tune on device; see osc_wave) */
+/* 2nd-order Butterworth LP decimation biquad @ fc=19kHz, fs=88.2kHz (TDF2) */
+#define DB0  0.231777f
+#define DB1  0.463555f
+#define DB2  0.231777f
+#define DA1 -0.256092f
+#define DA2  0.183196f
+
 /* ── small helpers ──────────────────────────────────────────────────────── */
 
 static inline float clampf(float x, float lo, float hi) {
@@ -110,6 +120,9 @@ typedef struct {
     float  f[4];
     /* 1-pole HPF state */
     float  hp_z;
+    /* oscillator decimation biquad + DC blocker */
+    float  dz1, dz2;
+    float  dcb_x1, dcb_y1;
 
     uint32_t rng;
     float  drift_c, drift_f; /* slow drift for cutoff/pitch */
@@ -277,9 +290,15 @@ static void on_midi(void *instance, const uint8_t *msg, int len, int source) {
 
 /* ── DSP: one oscillator ────────────────────────────────────────────────── */
 
-/* TODO(faithful): integrate the JX constant-current rectangular->saw amplitude
- * law and the fixed CPU "biased pulse-saw" shapes. This is a clean PolyBLEP
- * starting point that already bands-limits saw/square/pulse. */
+/* JX-3P DCO waveforms (reverse-engineered from the service notes):
+ *  - SAW: the rectangular integrated by a constant current whose magnitude tracks
+ *    pitch, so the ramp reaches the SAME amplitude every cycle regardless of
+ *    frequency -> a constant-amplitude sawtooth. A ±1 BLEP saw models this exactly.
+ *  - SQUARE: the raw 8253 rectangular (50%).
+ *  - PULSE: a narrower rectangular. (The notes describe an alternate "biased
+ *    sawtooth" pulse made by over-charging the integrator — a candidate refinement
+ *    to A/B on device; the DC it carries is removed by the per-voice DC blocker.)
+ * DC offsets are removed downstream by the voice DC blocker, so levels stay ±1 here. */
 static inline float osc_wave(int wave, float ph, float dt, uint32_t *rng) {
     switch (wave) {
         case WV1_SAW: { /* == WV2_SAW */
@@ -294,8 +313,8 @@ static inline float osc_wave(int wave, float ph, float dt, uint32_t *rng) {
             v -= polyblep(t2, dt);
             return v;
         }
-        case WV1_PULSE: { /* fixed ~25% pulse */
-            const float pw = 0.25f;
+        case WV1_PULSE: {
+            const float pw = JX_PULSE_W;
             float v = ph < pw ? 1.0f : -1.0f;
             v += polyblep(ph, dt);
             float t2 = ph + (1.0f - pw); if (t2 >= 1.0f) t2 -= 1.0f;
@@ -375,7 +394,6 @@ static void render_block(void *instance, int16_t *out_lr, int frames) {
                 default: break;
             }
             float envu = v->env;                 /* 0..1 */
-            float envb = envu * 2.0f - 1.0f;      /* -1..1 for pitch */
 
             /* drift (slow walk) */
             v->drift_c += (xf(&v->rng) - v->drift_c) * 0.00002f;
@@ -393,25 +411,38 @@ static void render_block(void *instance, int16_t *out_lr, int frames) {
                      + (s->fm_lfo2 ? pit_lfo : 0.0f) + (s->fm_env2 ? pit_env : 0.0f);
 
             float f1 = note_to_freq(n1), f2 = note_to_freq(n2);
-            float dt1 = f1 / SAMPLE_RATE, dt2 = f2 / SAMPLE_RATE;
+            float dt1h = f1 / (SAMPLE_RATE * OSC_OS);  /* per-subsample increment */
+            float dt2h = f2 / (SAMPLE_RATE * OSC_OS);
 
-            /* ---- DCO-1 ---- */
-            v->p1 += dt1;
-            int wrapped1 = 0;
-            if (v->p1 >= 1.0f) { v->p1 -= 1.0f; wrapped1 = 1; }
-            float o1 = osc_wave(s->wave1, v->p1, dt1, &v->rng);
+            /* ---- DCOs: OSC_OS-oversampled, BLEP, sub-sample-aligned hard sync ---- */
+            float src = 0.0f;
+            for (int k = 0; k < OSC_OS; k++) {
+                v->p1 += dt1h;
+                int wr1 = 0;
+                if (v->p1 >= 1.0f) { v->p1 -= 1.0f; wr1 = 1; }
+                float o1 = osc_wave(s->wave1, v->p1, dt1h, &v->rng);
 
-            /* ---- DCO-2 (sync / metal) ---- */
-            if (s->xmod == XM_SYNC && wrapped1) v->p2 = 0.0f;
-            v->p2 += dt2; if (v->p2 >= 1.0f) v->p2 -= 1.0f;
-            float o2;
-            if (s->wave2 == WV2_NOISE) o2 = xf(&v->rng);
-            else o2 = osc_wave(s->wave2, v->p2, dt2, &v->rng);
-            /* TODO(faithful): METAL = TR107 re-clock on edges of both rectangulars.
-             * Placeholder: ring-style cross modulation for the inharmonic character. */
-            if (s->xmod == XM_METAL) o2 *= o1;
+                /* hard sync: reset DCO-2 to the aligned overshoot at the DCO-1 wrap */
+                if (s->xmod == XM_SYNC && wr1)
+                    v->p2 = (dt1h > 1e-9f) ? v->p1 * (dt2h / dt1h) : 0.0f;
+                v->p2 += dt2h; if (v->p2 >= 1.0f) v->p2 -= 1.0f;
 
-            float src = lerpf(o1, o2, s->src_mix);
+                float o2 = (s->wave2 == WV2_NOISE) ? xf(&v->rng)
+                                                   : osc_wave(s->wave2, v->p2, dt2h, &v->rng);
+                /* TODO(faithful) stage 2: METAL = TR107 re-clock on edges of both
+                 * rectangulars. Placeholder: ring-style cross modulation. */
+                if (s->xmod == XM_METAL) o2 *= o1;
+
+                float sk = lerpf(o1, o2, s->src_mix);
+                /* decimation biquad (TDF2) running at the oversampled rate */
+                float y = DB0 * sk + v->dz1;
+                v->dz1 = DB1 * sk - DA1 * y + v->dz2;
+                v->dz2 = DB2 * sk - DA2 * y;
+                src = y;  /* decimate: keep last filtered subsample */
+            }
+            /* DC blocker (removes pulse/noise offsets; keeps the DAC AC-coupled) */
+            float dcb = src - v->dcb_x1 + 0.9995f * v->dcb_y1;
+            v->dcb_x1 = src; v->dcb_y1 = dcb; src = dcb;
 
             /* ---- VCF ---- */
             float kf = s->key_follow * (v->note - 60) / 60.0f;
