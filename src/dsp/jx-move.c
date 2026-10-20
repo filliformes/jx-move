@@ -387,7 +387,6 @@ static void render_block(void *instance, int16_t *out_lr, int frames) {
             float lfo_env = (lfo_delay_s > 0.001f)
                           ? clampf(v->lfo_delay_t / lfo_delay_s, 0.0f, 1.0f) : 1.0f;
             lfo *= lfo_env;
-            float lfo_mw = lfo * (0.15f + 0.85f * s->mod_wheel); /* mod wheel scales vibrato */
 
             /* ---- envelope ---- */
             switch (v->estage) {
@@ -408,9 +407,13 @@ static void render_block(void *instance, int16_t *out_lr, int frames) {
             float dpitch = v->drift_f * s->drift * 0.08f;    /* small, DCO is stable */
 
             /* ---- pitch ---- */
-            float base = v->note + s->pitch_bend + mtune + oct + v->detune + dpitch;
-            float pit_lfo = s->lfo_pitch * lfo_mw * 0.5f; /* semis */
-            float pit_env = s->env_pitch * (s->pitch_pol ? -envu : envu) * 7.0f;
+            /* mod wheel = performance vibrato on both DCOs (up to ±0.5 st) */
+            float base = v->note + s->pitch_bend + mtune + oct + v->detune + dpitch
+                       + s->mod_wheel * 0.5f * lfo;
+            /* panel depths use a squared curve: fine control low, big sweeps high */
+            float pit_lfo = s->lfo_pitch * s->lfo_pitch * 12.0f * lfo;               /* ≤ ±12 st */
+            float pit_env = s->env_pitch * s->env_pitch * 24.0f
+                          * (s->pitch_pol ? -envu : envu);                           /* ≤ 24 st */
 
             float n1 = base + RANGE_OCT[s->range1]
                      + (s->fm_lfo1 ? pit_lfo : 0.0f) + (s->fm_env1 ? pit_env : 0.0f);
@@ -480,7 +483,10 @@ static void render_block(void *instance, int16_t *out_lr, int frames) {
             mix += filt * amp * vvel;
         }
 
-        mix *= s->vca_level * (0.9f / N_VOICES) * 3.0f;
+        /* Mono can never stack voices, so it gets 2x so basses/leads sit level
+         * with a played chord; the tanh output stage still guards the peaks. */
+        float mode_gain = (s->poly == POLY_MONO) ? 2.0f : 1.0f;
+        mix *= s->vca_level * (0.9f / N_VOICES) * 3.0f * mode_gain;
 
         /* ---- global BBD stereo chorus ----
          * Roland BBD-chorus model: the input is band-limited (BBD bandwidth),
@@ -556,6 +562,100 @@ static void do_rnd_patch(synth_t *s) {
     s->lfo_rate  = xf(g) * 0.5f + 0.5f;
 }
 
+/* ── factory presets ────────────────────────────────────────────────────────
+ * Original JX-flavoured patches (not Roland's factory data). Each row is a full
+ * PG-200 voice; global performance settings (octave, master tune, bend range,
+ * volume, drift) are left untouched when a preset loads.
+ * Knob values use the same 0..1 laws as the panel (see render_block). */
+
+#define R16 0
+#define R8  1
+#define R4  2
+#define WP  0   /* pulse  */
+#define WQ  1   /* square */
+#define WS  2   /* saw    */
+#define WN  3   /* noise (DCO-2 only) */
+
+typedef struct {
+    const char *name;
+    int   r1, w1, r2, w2, xm;     float tune2, fine2, mix;
+    float lfoP, envP; int pPol, fl1, fe1, fl2, fe2;
+    float hpf, cut, res, lfoM, envM, kf; int ePol, vca;
+    float a, d, su, re; int lw; float lrate, ldel, lvl;
+    int   cho, poly;
+} preset_t;
+
+static const preset_t PRESETS[] = {
+/*  name             r1  w1  r2  w2  xm        tune fine  mix   lfoP envP pp fl1 fe1 fl2 fe2  hpf  cut  res  lfoM envM kf   ep vca      A    D    S    R    lw         lrate ldel lvl   cho     poly */
+ {"Init",           R8, WS, R8, WS, XM_OFF,   0,   0,  .50f, 0,   0,   0, 0, 0, 0, 0,  0,  .75f,.10f, 0,  .40f,.30f, 0, VCA_ENV, .02f,.30f,.80f,.25f, LFO_TRI,   .35f, 0,  .85f, CHO_I,  POLY_6},
+ /* pads & strings */
+ {"JX Strings",     R8, WS, R8, WS, XM_OFF,   0,   7,  .50f,.11f, 0,   0, 1, 0, 1, 0,  .10f,.55f,.05f, 0,  .15f,.30f, 0, VCA_ENV, .55f,.60f,.85f,.70f, LFO_TRI,   .45f,.50f,.85f, CHO_I,  POLY_6},
+ {"Silk Pad",       R8, WS, R4, WQ, XM_OFF,   0,   5,  .35f, 0,   0,   0, 0, 0, 0, 0,  0,  .50f,.15f,.05f,.20f,.30f, 0, VCA_ENV, .65f,.70f,.80f,.80f, LFO_TRI,   .30f, 0,  .85f, CHO_II, POLY_6},
+ {"Glass Pad",      R8, WP, R4, WS, XM_OFF,   0,   4,  .50f, 0,   0,   0, 0, 0, 0, 0,  .25f,.60f,.25f, 0,  .10f,.30f, 0, VCA_ENV, .60f,.60f,.80f,.80f, LFO_TRI,   .35f, 0,  .85f, CHO_I,  POLY_6},
+ {"Warm Choir",     R8, WQ, R8, WQ, XM_OFF,   0,  -8,  .50f,.10f, 0,   0, 1, 0, 1, 0,  .15f,.45f,.20f, 0,  .10f,.30f, 0, VCA_ENV, .70f,.60f,.90f,.75f, LFO_TRI,   .45f,.60f,.85f, CHO_II, POLY_6},
+ {"Slow Sweep",     R8, WS, R8, WS, XM_OFF,   0,   6,  .50f, 0,   0,   0, 0, 0, 0, 0,  0,  .30f,.45f, 0,  .45f,.30f, 0, VCA_ENV, .85f,.90f,.40f,.85f, LFO_TRI,   .35f, 0,  .85f, CHO_I,  POLY_6},
+ {"Space Drift",    R8, WQ, R4, WS, XM_OFF,   0,   9,  .45f,.20f, 0,   0, 1, 0, 0, 0,  .30f,.50f,.30f,.08f,.10f,.30f, 0, VCA_ENV, .90f,.80f,.80f,.90f, LFO_TRI,   .25f,.40f,.85f, CHO_II, POLY_6},
+ /* brass */
+ {"Poly Brass",     R8, WS, R8, WS, XM_OFF,   0,   6,  .50f, 0,   0,   0, 0, 0, 0, 0,  0,  .42f,.10f, 0,  .40f,.40f, 0, VCA_ENV, .50f,.50f,.70f,.40f, LFO_TRI,   .45f,.50f,.85f, CHO_I,  POLY_6},
+ {"Soft Horns",     R8, WS, R8, WP, XM_OFF,   0,   4,  .40f, 0,   0,   0, 0, 0, 0, 0,  0,  .38f,.08f, 0,  .35f,.40f, 0, VCA_ENV, .58f,.60f,.75f,.45f, LFO_TRI,   .45f,.50f,.85f, CHO_I,  POLY_6},
+ {"Brass Stab",     R8, WS, R8, WS, XM_OFF,   0,   5,  .50f, 0,   0,   0, 0, 0, 0, 0,  0,  .35f,.15f, 0,  .55f,.40f, 0, VCA_ENV, .20f,.50f,.35f,.35f, LFO_TRI,   .45f, 0,  .85f, CHO_I,  POLY_6},
+ /* keys */
+ {"JX Piano",       R8, WP, R4, WQ, XM_OFF,   0,   3,  .45f, 0,   0,   0, 0, 0, 0, 0,  .10f,.45f,.10f, 0,  .50f,.50f, 0, VCA_ENV, 0,   .78f, 0,  .55f, LFO_TRI,   .35f, 0,  .85f, CHO_I,  POLY_6},
+ {"Poly Clav",      R8, WP, R8, WP, XM_OFF,   0,   0,  0,    0,   0,   0, 0, 0, 0, 0,  .35f,.55f,.30f, 0,  .40f,.50f, 0, VCA_ENV, 0,   .60f,.10f,.30f, LFO_TRI,   .35f, 0,  .85f, CHO_OFF,POLY_6},
+ {"Organ",          R8, WQ, R4, WQ, XM_OFF,   0,   0,  .50f,.10f, 0,   0, 1, 0, 1, 0,  0,  .80f, 0,   0,   0,  .30f, 0, VCA_GATE,0,   0,   1,  .15f, LFO_TRI,   .55f, 0,  .80f, CHO_II, POLY_6},
+ {"Harpsi",         R4, WS, R8, WP, XM_OFF,   0,   0,  .50f, 0,   0,   0, 0, 0, 0, 0,  .30f,.60f,.20f, 0,  .30f,.50f, 0, VCA_ENV, 0,   .65f, 0,  .50f, LFO_TRI,   .35f, 0,  .85f, CHO_I,  POLY_6},
+ {"Bell Keys",      R8, WQ, R4, WS, XM_METAL, 7,   0,  .55f, 0,   0,   0, 0, 0, 0, 0,  .10f,.70f,.10f, 0,  .20f,.40f, 0, VCA_ENV, 0,   .80f, 0,  .70f, LFO_TRI,   .35f, 0,  .85f, CHO_I,  POLY_6},
+ /* bass */
+ {"Poly Bass",      R16,WS, R16,WQ, XM_OFF,   0,  -4,  .50f, 0,   0,   0, 0, 0, 0, 0,  0,  .30f,.25f, 0,  .45f,.50f, 0, VCA_ENV, 0,   .55f,.30f,.25f, LFO_TRI,   .35f, 0,  .90f, CHO_OFF,POLY_MONO},
+ {"Fat Unison",     R16,WS, R8, WS, XM_OFF,   0,   8,  .50f, 0,   0,   0, 0, 0, 0, 0,  0,  .40f,.20f, 0,  .40f,.50f, 0, VCA_ENV, 0,   .60f,.50f,.30f, LFO_TRI,   .35f, 0,  .85f, CHO_OFF,POLY_UNISON},
+ {"Pluck Bass",     R16,WP, R16,WP, XM_OFF,   0,   0,  0,    0,   0,   0, 0, 0, 0, 0,  0,  .25f,.40f, 0,  .55f,.50f, 0, VCA_ENV, 0,   .45f, 0,  .30f, LFO_TRI,   .35f, 0,  .90f, CHO_OFF,POLY_MONO},
+ {"Sub Square",     R16,WQ, R8, WQ, XM_OFF,   0,   0,  .30f, 0,   0,   0, 0, 0, 0, 0,  0,  .35f,.05f, 0,  .20f,.50f, 0, VCA_ENV, 0,   .50f,.80f,.20f, LFO_TRI,   .35f, 0,  .90f, CHO_OFF,POLY_MONO},
+ {"Sync Bass",      R16,WS, R16,WS, XM_SYNC,  5,   0,  .60f, 0,  .40f, 0, 0, 0, 0, 1,  0,  .45f,.20f, 0,  .30f,.50f, 0, VCA_ENV, 0,   .50f,.40f,.25f, LFO_TRI,   .35f, 0,  .90f, CHO_OFF,POLY_MONO},
+ /* leads */
+ {"Sync Lead",      R8, WS, R8, WS, XM_SYNC,  7,   0,  .70f,.12f,.50f, 0, 1, 0, 1, 1,  0,  .70f,.20f, 0,  .20f,.40f, 0, VCA_ENV, .02f,.55f,.70f,.30f, LFO_TRI,   .50f,.55f,.85f, CHO_I,  POLY_MONO},
+ {"Unison Lead",    R8, WS, R8, WS, XM_OFF,   0,  10,  .50f,.10f, 0,   0, 1, 0, 1, 0,  0,  .60f,.25f, 0,  .30f,.40f, 0, VCA_ENV, .05f,.50f,.80f,.30f, LFO_TRI,   .50f,.50f,.85f, CHO_OFF,POLY_UNISON},
+ {"Square Lead",    R8, WQ, R4, WQ, XM_OFF,   0,   4,  .30f,.12f, 0,   0, 1, 0, 1, 0,  0,  .55f,.30f, 0,  .25f,.40f, 0, VCA_ENV, .02f,.50f,.80f,.30f, LFO_TRI,   .50f,.50f,.85f, CHO_I,  POLY_MONO},
+ {"Metal Lead",     R8, WQ, R8, WS, XM_METAL, 3,   0,  .60f,.10f, 0,   0, 1, 0, 1, 0,  0,  .60f,.30f, 0,  .30f,.40f, 0, VCA_ENV, .02f,.55f,.75f,.30f, LFO_TRI,   .50f,.55f,.85f, CHO_I,  POLY_MONO},
+ {"Whistle",        R4, WQ, R4, WQ, XM_OFF,   0,   0,  0,   .12f, 0,   0, 1, 0, 0, 0,  0,  .62f,.70f, 0,  .10f,1.0f, 0, VCA_ENV, .30f,.50f,.90f,.35f, LFO_TRI,   .50f,.50f,.85f, CHO_I,  POLY_MONO},
+ /* sync / metal */
+ {"Metal Bells",    R8, WQ, R4, WS, XM_METAL, 0,  13,  .60f, 0,   0,   0, 0, 0, 0, 0,  .15f,.75f,.10f, 0,  .10f,.40f, 0, VCA_ENV, 0,   .85f, 0,  .80f, LFO_TRI,   .35f, 0,  .85f, CHO_II, POLY_6},
+ {"Clang",          R16,WP, R8, WS, XM_METAL, 6,   0,  .60f, 0,   0,   0, 0, 0, 0, 0,  0,  .65f,.35f, 0,  .30f,.40f, 0, VCA_ENV, 0,   .70f,.20f,.60f, LFO_TRI,   .35f, 0,  .85f, CHO_I,  POLY_6},
+ {"Sync Sweep",     R8, WS, R8, WS, XM_SYNC,  0,   0,  .70f, 0,  .50f, 0, 0, 0, 0, 1,  0,  .55f,.20f, 0,  .20f,.30f, 0, VCA_ENV, .40f,.90f,.30f,.60f, LFO_TRI,   .35f, 0,  .85f, CHO_I,  POLY_6},
+ {"Laser",          R8, WS, R8, WS, XM_SYNC,  0,   0,  .80f, 0,  .70f, 0, 0, 0, 0, 1,  0,  .80f,.20f, 0,  .10f,.30f, 0, VCA_ENV, 0,   .45f, 0,  .30f, LFO_TRI,   .35f, 0,  .85f, CHO_I,  POLY_MONO},
+ /* fx */
+ {"Noise Wind",     R8, WS, R8, WN, XM_OFF,   0,   0,  1.0f, 0,   0,   0, 0, 0, 0, 0,  0,  .52f,.60f,.30f, 0,  .00f, 0, VCA_ENV, .80f,.80f,.80f,.80f, LFO_TRI,   .20f, 0,  .85f, CHO_II, POLY_6},
+ {"Random Bleeps",  R4, WQ, R4, WQ, XM_OFF,   0,   0,  0,   .60f, 0,   0, 1, 0, 0, 0,  0,  .60f,.30f, 0,  .20f,.40f, 0, VCA_ENV, 0,   .30f,.60f,.20f, LFO_RANDOM,.55f, 0,  .85f, CHO_I,  POLY_6},
+ {"Wobble",         R8, WS, R8, WS, XM_OFF,   0,   5,  .50f, 0,   0,   0, 0, 0, 0, 0,  0,  .35f,.50f,.30f, 0,  .40f, 0, VCA_ENV, 0,   .50f,.90f,.30f, LFO_TRI,   .50f, 0,  .85f, CHO_OFF,POLY_MONO},
+ {"Siren",          R8, WS, R8, WQ, XM_OFF,   0,   0,  .50f,.55f, 0,   0, 1, 0, 1, 0,  0,  .65f,.30f, 0,  .10f,.40f, 0, VCA_ENV, .05f,.50f,.90f,.40f, LFO_TRI,   .30f, 0,  .85f, CHO_I,  POLY_MONO},
+};
+#define PRESET_COUNT ((int)(sizeof(PRESETS) / sizeof(PRESETS[0])))
+
+static void apply_preset(synth_t *s, int idx) {
+    if (idx < 0 || idx >= PRESET_COUNT) return;
+    const preset_t *p = &PRESETS[idx];
+    s->range1 = p->r1; s->wave1 = p->w1; s->range2 = p->r2; s->wave2 = p->w2;
+    s->xmod = p->xm; s->tune2 = p->tune2; s->fine2 = p->fine2; s->src_mix = p->mix;
+    s->lfo_pitch = p->lfoP; s->env_pitch = p->envP; s->pitch_pol = p->pPol;
+    s->fm_lfo1 = p->fl1; s->fm_env1 = p->fe1; s->fm_lfo2 = p->fl2; s->fm_env2 = p->fe2;
+    s->hpf = p->hpf; s->cutoff = p->cut; s->resonance = p->res;
+    s->lfo_mod = p->lfoM; s->env_mod = p->envM; s->key_follow = p->kf;
+    s->env_pol = p->ePol; s->vca_mode = p->vca;
+    s->attack = p->a; s->decay = p->d; s->sustain = p->su; s->release = p->re;
+    s->lfo_wave = p->lw; s->lfo_rate = p->lrate; s->lfo_delay = p->ldel;
+    s->vca_level = p->lvl; s->chorus = p->cho;
+    if (s->poly != p->poly) {               /* switching voice mode: silence cleanly */
+        for (int i = 0; i < N_VOICES; i++) { s->v[i].gate = 0; s->v[i].estage = 3; }
+        s->poly = p->poly;
+    }
+    s->preset = idx;
+}
+
+static int parse_preset(const char *val) {
+    for (int i = 0; i < PRESET_COUNT; i++) if (strcmp(val, PRESETS[i].name) == 0) return i;
+    int idx = atoi(val);
+    return (idx >= 0 && idx < PRESET_COUNT) ? idx : 0;
+}
+
 /* ── param tables ───────────────────────────────────────────────────────── */
 
 /* chain_params + ui_hierarchy are served below. Keep both in sync with module.json. */
@@ -595,7 +695,7 @@ static const char *CHAIN_PARAMS =
  "{\"key\":\"lfo_wave\",\"name\":\"LFO Wave\",\"type\":\"enum\",\"options\":[\"Triangle\",\"Square\",\"Random\"]},"
  "{\"key\":\"lfo_delay\",\"name\":\"LFO Delay\",\"type\":\"float\",\"min\":0,\"max\":1,\"step\":0.01},"
  "{\"key\":\"vca_level\",\"name\":\"VCA Level\",\"type\":\"float\",\"min\":0,\"max\":1,\"step\":0.01},"
- "{\"key\":\"preset\",\"name\":\"Preset\",\"type\":\"int\",\"min\":0,\"max\":0,\"step\":1},"
+ "{\"key\":\"preset\",\"name\":\"Preset\",\"type\":\"enum\",\"options\":[\"Init\",\"JX Strings\",\"Silk Pad\",\"Glass Pad\",\"Warm Choir\",\"Slow Sweep\",\"Space Drift\",\"Poly Brass\",\"Soft Horns\",\"Brass Stab\",\"JX Piano\",\"Poly Clav\",\"Organ\",\"Harpsi\",\"Bell Keys\",\"Poly Bass\",\"Fat Unison\",\"Pluck Bass\",\"Sub Square\",\"Sync Bass\",\"Sync Lead\",\"Unison Lead\",\"Square Lead\",\"Metal Lead\",\"Whistle\",\"Metal Bells\",\"Clang\",\"Sync Sweep\",\"Laser\",\"Noise Wind\",\"Random Bleeps\",\"Wobble\",\"Siren\"]},"
  "{\"key\":\"rnd_patch\",\"name\":\"Rnd Patch\",\"access\":\"write\"},"
  "{\"key\":\"init\",\"name\":\"Init\",\"access\":\"write\"},"
  "{\"key\":\"master_tune\",\"name\":\"Master Tune\",\"type\":\"float\",\"min\":-50,\"max\":50,\"step\":1},"
@@ -617,6 +717,7 @@ static const char *UI_HIERARCHY =
 
 /* state keys for save/restore (exclude triggers) */
 static const char *STATE_KEYS[] = {
+    "preset",   /* first: loads a full voice, the keys below then override */
     "range1","wave1","range2","wave2","xmod","tune2","fine2","src_mix",
     "lfo_pitch","env_pitch","pitch_pol","fm_lfo1","fm_env1","fm_lfo2","fm_env2","octave",
     "hpf","cutoff","resonance","lfo_mod","env_mod","key_follow","env_pol","vca_mode",
@@ -696,7 +797,7 @@ static void set_param(void *instance, const char *key, const char *val) {
     else if (strcmp(key,"bend_range")==0) s->bend_range = (int)clampf(f,0,12);
     else if (strcmp(key,"volume")==0)     s->volume = clampf(f,0,1);
     else if (strcmp(key,"drift")==0)      s->drift = clampf(f,0,1);
-    else if (strcmp(key,"preset")==0)     s->preset = (int)f;
+    else if (strcmp(key,"preset")==0)     apply_preset(s, parse_preset(val));
 }
 
 /* ── get_param ──────────────────────────────────────────────────────────── */
@@ -770,7 +871,7 @@ static int get_param(void *instance, const char *key, char *buf, int buf_len) {
     if (strcmp(key,"bend_range")==0) return snprintf(buf,buf_len,"%d",s->bend_range);
     if (strcmp(key,"volume")==0)     return snprintf(buf,buf_len,"%.3f",s->volume);
     if (strcmp(key,"drift")==0)      return snprintf(buf,buf_len,"%.3f",s->drift);
-    if (strcmp(key,"preset")==0)     return snprintf(buf,buf_len,"%d",s->preset);
+    if (strcmp(key,"preset")==0)     return serve_str(buf,buf_len,PRESETS[s->preset].name);
 
     /* CRITICAL: unknown keys -> -1 (returning 0 breaks Master FX editing) */
     return -1;

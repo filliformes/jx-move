@@ -30,15 +30,15 @@ Full reverse-engineering notes and the agreed page/knob map: **`design-spec.md`*
 When changing a page's knobs, update BOTH the C `get_param("ui_hierarchy")` string AND
 `module.json` — the C copy is authoritative at runtime for a sound_generator.
 
-## Faithful-DSP TODO (marked `TODO(faithful)` in the source)
-Scaffold uses first-pass approximations; replace per `design-spec.md` §2:
+## Faithful-DSP stages (1–4 done; history kept for context)
 1. **Oscillators** — add the JX constant-current rectangular→saw amplitude law + fixed
    pulse shapes (PolyBLEP base is in place).
 2. **METAL cross-mod** — model TR107 re-clocking on edges of both rectangulars (currently
    a ring-mod placeholder).
 3. **VCF** — replace the ladder stand-in with a clean-room IR3109 OTA 4-pole model.
 4. **Chorus** — replace the modulated-delay stand-in with BBD companding/voicing.
-5. **Presets** — build the factory bank in `chain_patches/`; wire `preset` enum options.
+5. ~~Presets~~ — DONE: 33-patch built-in bank (`PRESETS[]` table in `jx-move.c`, applied by the
+   `preset` enum; names must match the `preset` options in `CHAIN_PARAMS` and `module.json`).
 
 ## Critical constraints (Schwung)
 - `.so` MUST be named `dsp.so`; module.json `dsp:"dsp.so"`.

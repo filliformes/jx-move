@@ -76,7 +76,7 @@
       {"key": "lfo_wave", "name": "LFO Wave", "type": "enum", "options": ["Triangle","Square","Random"]},
       {"key": "lfo_delay", "name": "LFO Delay", "type": "float", "min": 0, "max": 1, "step": 0.01},
       {"key": "vca_level", "name": "VCA Level", "type": "float", "min": 0, "max": 1, "step": 0.01},
-      {"key": "preset", "name": "Preset", "type": "int", "min": 0, "max": 0, "step": 1},
+      {"key": "preset", "name": "Preset", "type": "enum", "options": ["Init", "JX Strings", "Silk Pad", "Glass Pad", "Warm Choir", "Slow Sweep", "Space Drift", "Poly Brass", "Soft Horns", "Brass Stab", "JX Piano", "Poly Clav", "Organ", "Harpsi", "Bell Keys", "Poly Bass", "Fat Unison", "Pluck Bass", "Sub Square", "Sync Bass", "Sync Lead", "Unison Lead", "Square Lead", "Metal Lead", "Whistle", "Metal Bells", "Clang", "Sync Sweep", "Laser", "Noise Wind", "Random Bleeps", "Wobble", "Siren"]},
       {"key": "rnd_patch", "name": "Rnd Patch", "access": "write"},
       {"key": "init", "name": "Init", "access": "write"},
       {"key": "master_tune", "name": "Master Tune", "type": "float", "min": -50, "max": 50, "step": 1},

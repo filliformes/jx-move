@@ -17,6 +17,8 @@ built for the [Schwung](https://github.com/charlesvestal/schwung) framework.
 - One LFO per voice (Triangle / Square / Random) with Delay and Rate.
 - **BBD-style stereo chorus** (Off / I / II) — the iconic JX pad glue.
 - Per-voice analog **Drift**.
+- **33 factory presets** — pads & strings, brass, keys, bass, leads, sync/metal and FX
+  (Patch page → Preset). Loading a preset keeps your octave, tuning, bend range, volume and drift.
 
 ## Pages & controls
 
@@ -49,8 +51,8 @@ Or install via the Schwung Manager.
 
 ## Status
 
-v0.1.0 scaffold — full signal path, voice engine and UI in place. The oscillator, Metal
-cross-mod, VCF and chorus models are being refined toward the hardware (see `design-spec.md`).
+v0.1.0 in progress — faithful DCOs, Metal, IR3109-style VCF, BBD chorus and the preset bank are
+built; on-device voicing is next (see `design-spec.md`).
 
 ## License
 
