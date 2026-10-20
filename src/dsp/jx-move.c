@@ -9,15 +9,8 @@
  *
  * API: plugin_api_v2_t  |  Audio: 44100Hz, 128 frames/block, stereo int16 out.
  *
- * STATUS: SCAFFOLD. The signal path, voice engine, param plumbing, pages,
- * state save/load are in place and it makes sound. The DSP blocks marked
- * `TODO(faithful)` are first-pass approximations to be replaced with the
- * reverse-engineered models (see design-spec.md):
- *   - Oscillators: PolyBLEP saw/pulse/square present; integrate the JX
- *     "constant-current rectangular->saw" amplitude law + fixed pulse shapes.
- *   - METAL cross-mod: faithful TR107 edge re-clocking (currently ring-ish).
- *   - VCF: 4-pole ladder present; replace with clean-room IR3109 OTA model.
- *   - Chorus: single modulated delay; replace with BBD companding/voicing.
+ * Faithful-model notes live next to each block (DCO, Metal, VCF, chorus) and
+ * in design-spec.md; preset data is the PRESETS[] table.
  */
 
 #include <stdlib.h>
@@ -31,15 +24,18 @@
 #define TWO_PI        6.28318530717958647692f
 #define CHORUS_MAXDL  2048          /* samples (~46ms @44.1k) */
 
-/* DCO oscillator quality */
-#define OSC_OS        2             /* oscillator oversampling factor */
-#define JX_PULSE_W    0.22f         /* JX "pulse" duty (tune on device; see osc_wave) */
-/* 2nd-order Butterworth LP decimation biquad @ fc=19kHz, fs=88.2kHz (TDF2) */
-#define DB0  0.231777f
-#define DB1  0.463555f
-#define DB2  0.231777f
-#define DA1 -0.256092f
-#define DA2  0.183196f
+/* JX "pulse": the DCO integrator over-biased to a fixed (maximum) charge current,
+ * so its ramp to the rail lasts a fixed TIME rather than a fixed duty — thin at
+ * low notes, fuller up high (service notes + waveform chart). The time is
+ * estimated from the DCO-CV ceiling (~top of the range); tune on device. */
+#define JX_PULSE_T    0.00018f      /* seconds */
+
+/* Level of the DCO mix inside the VCF's OTA stages. The DCOs are ±1; driving the
+ * tanh stages that hot distorts (and aliases) every patch, where the real IR3109
+ * runs near-linear and only saturates at high resonance. */
+#ifndef FILT_DRIVE
+#define FILT_DRIVE    0.3f
+#endif
 
 /* ── small helpers ──────────────────────────────────────────────────────── */
 
@@ -55,13 +51,6 @@ static float note_to_freq(float note) {
 /* time knob (0..1) -> seconds, exponential 1ms .. maxs */
 static inline float time_knob(float k, float maxs) {
     return 0.001f * powf(maxs / 0.001f, clampf(k, 0.0f, 1.0f));
-}
-
-/* PolyBLEP residual for band-limited discontinuities */
-static inline float polyblep(float t, float dt) {
-    if (t < dt)            { t /= dt;        return t + t - t * t - 1.0f; }
-    else if (t > 1.0f - dt){ t = (t - 1.0f) / dt; return t * t + t + t + 1.0f; }
-    return 0.0f;
 }
 
 /* xorshift RNG per voice for noise/random-LFO/drift */
@@ -96,6 +85,16 @@ static const float RANGE_OCT[3] = {-12.0f, 0.0f, 12.0f};
 
 /* ── voice ──────────────────────────────────────────────────────────────── */
 
+/* One DCO = the 8253 counter (rectangular) + the C115 integrator (ramp).
+ * Normally the integrator resets on the counter's falling edge, so r == c;
+ * METAL resets the integrator from DCO-1 too, letting them diverge. */
+typedef struct {
+    float c;        /* counter phase 0..1 (rectangular low <0.5, falls at wrap) */
+    float r;        /* integrator: cycles since its last reset */
+    float y1, y2;   /* the last two samples, still open to BLEP corrections */
+    float carry;    /* correction already owed to the next sample */
+} dco_t;
+
 typedef struct {
     int    active;
     int    note;            /* base MIDI note */
@@ -103,27 +102,22 @@ typedef struct {
     int    gate;            /* key held */
     uint32_t age;           /* for stealing */
 
-    float  p1, p2;          /* DCO phases 0..1 */
+    dco_t  d1, d2;          /* the two DCOs */
     float  detune;          /* unison/drift offset in semitones */
 
     /* envelope */
     int    estage;          /* 0=atk 1=dcy 2=sus 3=rel 4=off */
     float  env;
 
-    /* LFO */
-    float  lfo_ph;
+    /* LFO delay (the LFO itself is shared, like the JX's single CPU LFO) */
     float  lfo_delay_t;     /* elapsed since note-on, for delay fade */
-    float  lfo_rnd;         /* sample&hold random value */
-    float  lfo_last;        /* for edge detect */
 
     /* 4-pole ladder state */
     float  f[4];
     /* 1-pole HPF state */
     float  hp_z;
-    /* oscillator decimation biquad + DC blocker */
-    float  dz1, dz2;
+    /* DC blocker (the time-fixed pulse carries a large offset) */
     float  dcb_x1, dcb_y1;
-    int    rect1_prev, rect2_prev;  /* METAL edge detection */
 
     uint32_t rng;
     float  drift_c, drift_f; /* slow drift for cutoff/pitch */
@@ -182,12 +176,18 @@ typedef struct {
     float pitch_bend;       /* semitones */
     float mod_wheel;        /* 0..1 */
 
+    /* the single shared LFO */
+    float lfo_ph;
+    float lfo_rnd;          /* sample & hold value for Random */
+
     /* BBD chorus: one mono delay line, two modulated stereo taps */
     float cho_buf[CHORUS_MAXDL];
     int   cho_w;
     float cho_ph;
     float cho_in_z;          /* BBD input band-limit */
     float cho_lp_l, cho_lp_r;/* reconstruction LP per side */
+    float cho_env_in;        /* compander: compressor detector */
+    float cho_env_l, cho_env_r; /* compander: expander detectors */
 
     uint32_t grng;
 } synth_t;
@@ -290,42 +290,127 @@ static void on_midi(void *instance, const uint8_t *msg, int len, int source) {
     }
 }
 
-/* ── DSP: one oscillator ────────────────────────────────────────────────── */
+/* ── DSP: the DCO ───────────────────────────────────────────────────────────
+ * Waveforms, as the service notes and waveform-switching chart show them:
+ *  - SAW:    the integrator charged by a current that tracks pitch, so the ramp
+ *            reaches the same height every cycle (constant amplitude).
+ *  - PULSE:  the same integrator over-biased to a fixed current: it ramps to the
+ *            rail in a fixed time and holds there until reset ("pulse-like
+ *            sawtooth"). Width is fixed in time, not duty.
+ *  - SQUARE: the raw 8253 rectangular.
+ * Both ramp shapes are one law: v = -1 + 2*min(r/w, 1), with w = 1 for the saw and
+ * w = f*JX_PULSE_T for the pulse.
+ *
+ * Band-limiting is exact-event: every discontinuity (counter wrap, rectangular
+ * edge, sync/metal reset) gets a step residual and every slope corner (pulse ramp
+ * hitting the rail, ramp restart) a ramp residual, placed at its true sub-sample
+ * time. The residuals come from a cubic B-spline kernel (4-point BLEP/BLAMP), so
+ * each event touches the two samples before and after it; output is delayed two
+ * samples to make room. */
 
-/* JX-3P DCO waveforms (reverse-engineered from the service notes):
- *  - SAW: the rectangular integrated by a constant current whose magnitude tracks
- *    pitch, so the ramp reaches the SAME amplitude every cycle regardless of
- *    frequency -> a constant-amplitude sawtooth. A ±1 BLEP saw models this exactly.
- *  - SQUARE: the raw 8253 rectangular (50%).
- *  - PULSE: a narrower rectangular. (The notes describe an alternate "biased
- *    sawtooth" pulse made by over-charging the integrator — a candidate refinement
- *    to A/B on device; the DC it carries is removed by the per-voice DC blocker.)
- * DC offsets are removed downstream by the voice DC blocker, so levels stay ±1 here. */
-static inline float osc_wave(int wave, float ph, float dt, uint32_t *rng) {
-    switch (wave) {
-        case WV1_SAW: { /* == WV2_SAW */
-            float v = 2.0f * ph - 1.0f;
-            v -= polyblep(ph, dt);
-            return v;
+enum { SH_RAMP, SH_SQUARE };
+
+static inline float dco_naive(const dco_t *d, int shape, float w) {
+    if (shape == SH_SQUARE) return d->c < 0.5f ? -1.0f : 1.0f;
+    float x = d->r / w;
+    return x < 1.0f ? -1.0f + 2.0f * x : 1.0f;
+}
+
+/* ramp slope in output units per sample */
+static inline float dco_slope(const dco_t *d, int shape, float w, float dt) {
+    if (shape == SH_SQUARE) return 0.0f;
+    return (w >= 1.0f || d->r < w) ? 2.0f * dt / w : 0.0f;
+}
+
+/* Unit-step residual (band-limited step minus ideal step), cubic B-spline
+ * kernel, t in samples relative to the event, support [-2, 2]. */
+static inline float blep4(float t) {
+    if (t <= -2.0f || t >= 2.0f) return 0.0f;
+    if (t < -1.0f) { float u = 2.0f + t; return u * u * u * u * (1.0f / 24.0f); }
+    float t2 = t * t, t3 = t2 * t, t4 = t2 * t2;
+    if (t < 0.0f)  return  0.5f + t * (2.0f / 3.0f) - t3 * (1.0f / 3.0f) - t4 * 0.125f;
+    if (t < 1.0f)  return -0.5f + t * (2.0f / 3.0f) - t3 * (1.0f / 3.0f) + t4 * 0.125f;
+    float u = 2.0f - t; return -u * u * u * u * (1.0f / 24.0f);
+}
+
+/* Unit-slope-change residual (integral of blep4), even in t. */
+static inline float blamp4(float t) {
+    float a = fabsf(t);
+    if (a >= 2.0f) return 0.0f;
+    if (a >= 1.0f) { float u = 2.0f - a; return u * u * u * u * u * (1.0f / 120.0f); }
+    float a2 = a * a, a4 = a2 * a2;
+    return (7.0f / 30.0f) - a * 0.5f + a2 * (1.0f / 3.0f) - a4 * (1.0f / 12.0f) + a4 * a * (1.0f / 40.0f);
+}
+
+/* acc[0..3] = corrections for samples n-2, n-1, n, n+1; f = time from the event
+ * to sample n (0..1), so those samples sit at t = f-2, f-1, f, f+1. */
+static inline void blep_step(float *acc, float h, float f) {
+    acc[0] += h * blep4(f - 2.0f); acc[1] += h * blep4(f - 1.0f);
+    acc[2] += h * blep4(f);        acc[3] += h * blep4(f + 1.0f);
+}
+static inline void blep_kink(float *acc, float dm, float f) {
+    acc[0] += dm * blamp4(f - 2.0f); acc[1] += dm * blamp4(f - 1.0f);
+    acc[2] += dm * blamp4(f);        acc[3] += dm * blamp4(f + 1.0f);
+}
+
+/* Integrator (and, if reset_counter, counter) reset at the event. */
+static inline void dco_reset(dco_t *d, int shape, float w, float dt, int reset_counter,
+                             float f, float *acc) {
+    float v0 = dco_naive(d, shape, w), m0 = dco_slope(d, shape, w, dt);
+    if (reset_counter) d->c = 0.0f;
+    d->r = 0.0f;
+    blep_step(acc, dco_naive(d, shape, w) - v0, f);
+    blep_kink(acc, dco_slope(d, shape, w, dt) - m0, f);
+}
+
+/* Advance len samples starting t0 into the current sample, correcting every
+ * discontinuity crossed: counter wrap (falling edge -> integrator reset), the
+ * rectangular's rising edge at c = 0.5, and the pulse ramp reaching the rail. */
+static void dco_advance(dco_t *d, float dt, float len, float t0, int shape, float w,
+                        float *acc) {
+    float t = 0.0f;
+    for (int guard = 0; guard < 8; guard++) {
+        float tn = (1.0f - d->c) / dt, te = 1e9f, tk = 1e9f;
+        int ev = 0;
+        if (shape == SH_SQUARE && d->c < 0.5f)          te = (0.5f - d->c) / dt;
+        if (shape == SH_RAMP && w < 1.0f && d->r < w)   tk = (w - d->r) / dt;
+        if (te < tn) { tn = te; ev = 1; }
+        if (tk < tn) { tn = tk; ev = 2; }
+        if (tn > len - t) { d->c += dt * (len - t); d->r += dt * (len - t); return; }
+        float m0 = dco_slope(d, shape, w, dt);
+        d->c += dt * tn; d->r += dt * tn; t += tn;
+        float f = clampf(1.0f - (t0 + t), 0.0f, 1.0f);
+        if (ev == 0) {
+            d->c = 1.0f;                       /* exact, for the "before" value */
+            dco_reset(d, shape, w, dt, 1, f, acc);
+        } else if (ev == 1) {
+            d->c = 0.5f;
+            blep_step(acc, 2.0f, f);
+        } else {
+            d->r = w;
+            blep_kink(acc, 0.0f - m0, f);
         }
-        case WV1_SQUARE: {
-            float v = ph < 0.5f ? 1.0f : -1.0f;
-            v += polyblep(ph, dt);
-            float t2 = ph + 0.5f; if (t2 >= 1.0f) t2 -= 1.0f;
-            v -= polyblep(t2, dt);
-            return v;
-        }
-        case WV1_PULSE: {
-            const float pw = JX_PULSE_W;
-            float v = ph < pw ? 1.0f : -1.0f;
-            v += polyblep(ph, dt);
-            float t2 = ph + (1.0f - pw); if (t2 >= 1.0f) t2 -= 1.0f;
-            v -= polyblep(t2, dt);
-            return v;
-        }
-        case WV2_NOISE: return xf(rng);
-        default: return 2.0f * ph - 1.0f;
     }
+}
+
+/* One output sample (two samples late). ext_t in [0,1] is the time of an
+ * external reset (DCO-1's falling edge) or <0 for none; reset_counter selects
+ * SYNC (counter + integrator) versus METAL (integrator only). */
+static inline float dco_tick(dco_t *d, float dt, int shape, float w,
+                             float ext_t, int reset_counter) {
+    float acc[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    if (ext_t >= 0.0f) {
+        dco_advance(d, dt, ext_t, 0.0f, shape, w, acc);
+        dco_reset(d, shape, w, dt, reset_counter, 1.0f - ext_t, acc);
+        dco_advance(d, dt, 1.0f - ext_t, ext_t, shape, w, acc);
+    } else {
+        dco_advance(d, dt, 1.0f, 0.0f, shape, w, acc);
+    }
+    float out = d->y2 + acc[0];
+    d->y2 = d->y1 + acc[1];
+    d->y1 = dco_naive(d, shape, w) + d->carry + acc[2];
+    d->carry = acc[3];
+    return out;
 }
 
 /* ── DSP: IR3109-style OTA 4-pole low-pass ─────────────────────────────────
@@ -340,13 +425,13 @@ static inline float ladder(voice_t *v, float in, float cutoff_hz, float res) {
     float k  = res * 4.2f;                                 /* feedback to self-osc */
     float makeup = 1.0f + 0.35f * k;                       /* keep passband level up */
 
-    float x = in * makeup - k * v->f[3];
+    float x = in * FILT_DRIVE * makeup - k * v->f[3];
     x = tanhf(x);                                          /* input OTA limiting */
     v->f[0] += g * (x          - tanhf(v->f[0]));
     v->f[1] += g * (tanhf(v->f[0]) - tanhf(v->f[1]));
     v->f[2] += g * (tanhf(v->f[1]) - tanhf(v->f[2]));
     v->f[3] += g * (tanhf(v->f[2]) - tanhf(v->f[3]));
-    return v->f[3];
+    return v->f[3] * (1.0f / FILT_DRIVE);
 }
 
 /* ── render ─────────────────────────────────────────────────────────────── */
@@ -366,27 +451,28 @@ static void render_block(void *instance, int16_t *out_lr, int frames) {
     for (int n = 0; n < frames; n++) {
         float mix = 0.0f;
 
+        /* ---- the shared LFO (one CPU-generated LFO on the JX-3P) ---- */
+        s->lfo_ph += lfo_hz / SAMPLE_RATE;
+        if (s->lfo_ph >= 1.0f) {
+            s->lfo_ph -= 1.0f;
+            s->lfo_rnd = xf(&s->grng);              /* S&H on each cycle */
+        }
+        float lfo_g;
+        switch (s->lfo_wave) {
+            case LFO_SQUARE: lfo_g = s->lfo_ph < 0.5f ? 1.0f : -1.0f; break;
+            case LFO_RANDOM: lfo_g = s->lfo_rnd; break;
+            default: lfo_g = 2.0f * fabsf(2.0f * s->lfo_ph - 1.0f) - 1.0f; /* tri */
+        }
+
         for (int i = 0; i < N_VOICES; i++) {
             voice_t *v = &s->v[i];
             if (!v->active) continue;
 
-            /* ---- LFO ---- */
-            v->lfo_ph += lfo_hz / SAMPLE_RATE;
-            if (v->lfo_ph >= 1.0f) {
-                v->lfo_ph -= 1.0f;
-                v->lfo_rnd = xf(&v->rng);           /* S&H on each cycle */
-            }
-            float lfo;
-            switch (s->lfo_wave) {
-                case LFO_SQUARE: lfo = v->lfo_ph < 0.5f ? 1.0f : -1.0f; break;
-                case LFO_RANDOM: lfo = v->lfo_rnd; break;
-                default: lfo = 2.0f * fabsf(2.0f * v->lfo_ph - 1.0f) - 1.0f; /* tri */
-            }
-            /* delay fade-in */
+            /* LFO delay: each voice fades the shared LFO in from its own note-on */
             v->lfo_delay_t += 1.0f / SAMPLE_RATE;
             float lfo_env = (lfo_delay_s > 0.001f)
                           ? clampf(v->lfo_delay_t / lfo_delay_s, 0.0f, 1.0f) : 1.0f;
-            lfo *= lfo_env;
+            float lfo = lfo_g * lfo_env;
 
             /* ---- envelope ---- */
             switch (v->estage) {
@@ -420,42 +506,35 @@ static void render_block(void *instance, int16_t *out_lr, int frames) {
             float n2 = base + RANGE_OCT[s->range2] + s->tune2 + s->fine2 * 0.01f
                      + (s->fm_lfo2 ? pit_lfo : 0.0f) + (s->fm_env2 ? pit_env : 0.0f);
 
-            float f1 = note_to_freq(n1), f2 = note_to_freq(n2);
-            float dt1h = f1 / (SAMPLE_RATE * OSC_OS);  /* per-subsample increment */
-            float dt2h = f2 / (SAMPLE_RATE * OSC_OS);
+            const float fmax = SAMPLE_RATE * 0.45f;
+            float f1 = clampf(note_to_freq(n1), 1.0f, fmax);
+            float f2 = clampf(note_to_freq(n2), 1.0f, fmax);
+            float dt1 = f1 / SAMPLE_RATE, dt2 = f2 / SAMPLE_RATE;
 
-            /* ---- DCOs: OSC_OS-oversampled, BLEP, sub-sample-aligned hard sync ---- */
-            float src = 0.0f;
-            for (int k = 0; k < OSC_OS; k++) {
-                v->p1 += dt1h;
-                int wr1 = 0;
-                if (v->p1 >= 1.0f) { v->p1 -= 1.0f; wr1 = 1; }
-                float o1 = osc_wave(s->wave1, v->p1, dt1h, &v->rng);
+            /* ---- DCO-1 ---- */
+            int   sh1 = (s->wave1 == WV1_SQUARE) ? SH_SQUARE : SH_RAMP;
+            float w1  = (s->wave1 == WV1_PULSE) ? f1 * JX_PULSE_T : 1.0f;
+            float t1  = (1.0f - v->d1.c) / dt1;     /* DCO-1 falling edge this sample? */
+            float o1  = dco_tick(&v->d1, dt1, sh1, w1, -1.0f, 0);
 
-                /* hard sync: reset DCO-2 to the aligned overshoot at the DCO-1 wrap */
-                if (s->xmod == XM_SYNC && wr1)
-                    v->p2 = (dt1h > 1e-9f) ? v->p1 * (dt2h / dt1h) : 0.0f;
-                v->p2 += dt2h; if (v->p2 >= 1.0f) v->p2 -= 1.0f;
-
-                /* METAL (service notes): with DCO-2 un-synced, TR107 re-clocks the
-                 * DCO-2 integrator on EVERY negative edge of BOTH the DCO-1 and
-                 * DCO-2 rectangulars -> inharmonic, "something like ring modulation". */
-                if (s->xmod == XM_METAL) {
-                    int r1 = v->p1 < 0.5f, r2 = v->p2 < 0.5f;
-                    if ((v->rect1_prev && !r1) || (v->rect2_prev && !r2)) v->p2 = 0.0f;
-                    v->rect1_prev = r1; v->rect2_prev = r2;
-                }
-
-                float o2 = (s->wave2 == WV2_NOISE) ? xf(&v->rng)
-                                                   : osc_wave(s->wave2, v->p2, dt2h, &v->rng);
-
-                float sk = lerpf(o1, o2, s->src_mix);
-                /* decimation biquad (TDF2) running at the oversampled rate */
-                float y = DB0 * sk + v->dz1;
-                v->dz1 = DB1 * sk - DA1 * y + v->dz2;
-                v->dz2 = DB2 * sk - DA2 * y;
-                src = y;  /* decimate: keep last filtered subsample */
+            /* ---- DCO-2 ----
+             * SYNC:  DCO-1's falling edge resets DCO-2's counter AND integrator.
+             * METAL: DCO-2's counter runs free; its integrator is reset by the
+             *        falling edges of BOTH rectangulars, and the rectangular path
+             *        is gated off, so DCO-2 always speaks through the integrator
+             *        (Square plays the saw ramp) -> inharmonic, ring-mod-like. */
+            float o2;
+            if (s->wave2 == WV2_NOISE) {
+                o2 = xf(&v->rng);
+            } else {
+                int metal = (s->xmod == XM_METAL);
+                int sh2 = (s->wave2 == WV2_SQUARE && !metal) ? SH_SQUARE : SH_RAMP;
+                float w2 = (s->wave2 == WV2_PULSE) ? f2 * JX_PULSE_T : 1.0f;
+                float ext = (s->xmod != XM_OFF && t1 <= 1.0f) ? t1 : -1.0f;
+                o2 = dco_tick(&v->d2, dt2, sh2, w2, ext, !metal);
             }
+
+            float src = lerpf(o1, o2, s->src_mix);
             /* DC blocker (removes pulse/noise offsets; keeps the DAC AC-coupled) */
             float dcb = src - v->dcb_x1 + 0.9995f * v->dcb_y1;
             v->dcb_x1 = src; v->dcb_y1 = dcb; src = dcb;
@@ -479,8 +558,8 @@ static void render_block(void *instance, int16_t *out_lr, int frames) {
 
             /* ---- VCA ---- */
             float amp = (s->vca_mode == VCA_GATE) ? (v->active ? 1.0f : 0.0f) : envu;
-            float vvel = 0.5f + 0.5f * v->vel; /* gentle velocity (JX isn't vel-sensitive) */
-            mix += filt * amp * vvel;
+            /* the JX-3P keyboard has no velocity: amplitude is the envelope alone */
+            mix += filt * amp;
         }
 
         /* Mono can never stack voices, so it gets 2x so basses/leads sit level
@@ -502,7 +581,15 @@ static void render_block(void *instance, int16_t *out_lr, int frames) {
 
             /* BBD input band-limit (~7 kHz one-pole) */
             s->cho_in_z += 0.63f * (mix - s->cho_in_z);
-            s->cho_buf[s->cho_w] = s->cho_in_z;
+
+            /* Compander (NE570-style 2:1): compress into the BBD, expand after.
+             * The detectors' attack/release mismatch gives the faint breathing,
+             * and BBD hiss added inside the loop rides on the signal. */
+            float ax = fabsf(s->cho_in_z);
+            s->cho_env_in += (ax > s->cho_env_in ? 0.0045f : 0.00038f) * (ax - s->cho_env_in);
+            float comp = 0.5f / sqrtf(s->cho_env_in + 0.001f);
+            s->cho_buf[s->cho_w] = tanhf(s->cho_in_z * comp)       /* BBD headroom */
+                                 + 0.0008f * xf(&s->grng);          /* BBD hiss    */
 
             s->cho_ph += rate / SAMPLE_RATE;
             if (s->cho_ph >= 1.0f) s->cho_ph -= 1.0f;
@@ -523,8 +610,15 @@ static void render_block(void *instance, int16_t *out_lr, int frames) {
             s->cho_lp_r += 0.63f * (wr - s->cho_lp_r);
             s->cho_w = (s->cho_w + 1) % CHORUS_MAXDL;
 
-            l = mix * 0.7f + s->cho_lp_l * 0.7f;
-            r = mix * 0.7f - s->cho_lp_r * 0.7f;   /* invert wet R for width */
+            /* expanders (gain = 4 * detected level undoes the 2:1 compression) */
+            float al = fabsf(s->cho_lp_l), ar = fabsf(s->cho_lp_r);
+            s->cho_env_l += (al > s->cho_env_l ? 0.0045f : 0.00038f) * (al - s->cho_env_l);
+            s->cho_env_r += (ar > s->cho_env_r ? 0.0045f : 0.00038f) * (ar - s->cho_env_r);
+            float wetL = s->cho_lp_l * 4.0f * s->cho_env_l;
+            float wetR = s->cho_lp_r * 4.0f * s->cho_env_r;
+
+            l = mix * 0.7f + wetL * 0.7f;
+            r = mix * 0.7f - wetR * 0.7f;          /* invert wet R for width */
         }
 
         /* output stage: soft limit (transparent when quiet, tames stacked-voice

@@ -10,7 +10,8 @@ Full reverse-engineering notes and the agreed page/knob map: **`design-spec.md`*
 ## Voice architecture
 - **6-voice polyphonic** (+ Unison / Mono modes), 2 DCOs per voice.
 - **One ADSR per voice**, fanned to VCA + VCF (depth+polarity) + DCO pitch (depth+polarity).
-- **One LFO per voice** (tri/square/random, delay+rate), targets DCO pitch and VCF.
+- **One shared LFO** (tri/square/random) with per-voice delay fade-in; targets DCO pitch and VCF.
+- No velocity (JX-3P keyboard isn't velocity-sensitive).
 - IR3109-style 4-pole VCF + non-resonant HPF; BBD-style global stereo chorus.
 
 ## Repo structure
@@ -30,7 +31,17 @@ Full reverse-engineering notes and the agreed page/knob map: **`design-spec.md`*
 When changing a page's knobs, update BOTH the C `get_param("ui_hierarchy")` string AND
 `module.json` — the C copy is authoritative at runtime for a sound_generator.
 
-## Faithful-DSP stages (1–4 done; history kept for context)
+## DSP model notes
+- DCO = 8253 counter `c` + integrator `r` (`dco_t`). Saw/Pulse read the integrator
+  (`v = -1 + 2*min(r/w,1)`, w=1 saw, w=f*JX_PULSE_T pulse); Square reads the counter.
+  SYNC resets both from DCO-1's falling edge; METAL resets only the integrator (from both
+  DCOs' falling edges) and forces DCO-2 through the integrator.
+- Band-limiting: 4-point B-spline BLEP/BLAMP at exact event times, 2-sample latency.
+  Bare-oscillator aliasing ≈ −41..−44 dB at C7 (analysis floor −47 dB).
+- `FILT_DRIVE` 0.3: DCO level inside the VCF tanh stages. Hotter = audibly distorted + aliased.
+- Offline harnesses (session scratchpad): `ptest.c` presets, `spec.c` aliasing/CPU, `idle.c` hiss.
+
+## Faithful-DSP stages (all done; history kept for context)
 1. **Oscillators** — add the JX constant-current rectangular→saw amplitude law + fixed
    pulse shapes (PolyBLEP base is in place).
 2. **METAL cross-mod** — model TR107 re-clocking on edges of both rectangulars (currently

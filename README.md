@@ -9,13 +9,16 @@ built for the [Schwung](https://github.com/charlesvestal/schwung) framework.
 ## Features
 
 - **6-voice polyphonic** (plus Unison and Mono modes), two DCOs per voice.
-- JX-style oscillators: **Pulse / Square / Saw** (DCO-1), plus **Noise** on DCO-2.
+- JX-style DCOs modelled on the service-note circuit: a constant-amplitude **Saw**, the raw
+  **Square**, and the JX **Pulse** (the over-biased integrator, so its width is fixed in time,
+  not duty), plus **Noise** on DCO-2. Band-limited with 4-point BLEP/BLAMP at exact event times.
 - **Cross-Mod: Off / Sync / Metal** — hard sync and the signature inharmonic "metal" mode.
 - **4-pole VCF** (IR3109-style) with resonance, LFO + ENV modulation, key follow, and a
   separate non-resonant **HPF**.
 - One ADSR per voice fanned to **VCA, VCF and DCO pitch** (independent depth + polarity).
-- One LFO per voice (Triangle / Square / Random) with Delay and Rate.
-- **BBD-style stereo chorus** (Off / I / II) — the iconic JX pad glue.
+- One shared LFO (Triangle / Square / Random) with Rate, and a Delay that fades in per voice.
+- **BBD-style stereo chorus** (Off / I / II) with compander breathing and gated BBD hiss.
+- Not velocity-sensitive, like the original keyboard.
 - Per-voice analog **Drift**.
 - **33 factory presets** — pads & strings, brass, keys, bass, leads, sync/metal and FX
   (Patch page → Preset). Loading a preset keeps your octave, tuning, bend range, volume and drift.
