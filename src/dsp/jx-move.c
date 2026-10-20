@@ -123,6 +123,7 @@ typedef struct {
     /* oscillator decimation biquad + DC blocker */
     float  dz1, dz2;
     float  dcb_x1, dcb_y1;
+    int    rect1_prev, rect2_prev;  /* METAL edge detection */
 
     uint32_t rng;
     float  drift_c, drift_f; /* slow drift for cutoff/pitch */
@@ -326,19 +327,24 @@ static inline float osc_wave(int wave, float ph, float dt, uint32_t *rng) {
     }
 }
 
-/* ── DSP: 4-pole ladder (scaffold stand-in for IR3109) ──────────────────── */
-/* TODO(faithful): replace with clean-room IR3109 OTA 4-pole model + the
- * bidirectional-feedback resonance character and mild self-oscillation. */
+/* ── DSP: IR3109-style OTA 4-pole low-pass ─────────────────────────────────
+ * The JX-3P VCF (mIC102 = IR3109) is four cascaded OTA integrators (-24 dB/oct)
+ * with resonance fed back around all four stages (TR103/104 bidirectional),
+ * reaching gentle self-oscillation near maximum. Clean-room model: a nonlinear
+ * ladder with per-stage tanh saturation (OTA soft limiting) and a one-pole
+ * exp-coefficient integrator for accurate, stable cutoff tracking. */
 static inline float ladder(voice_t *v, float in, float cutoff_hz, float res) {
-    float g = clampf(cutoff_hz / SAMPLE_RATE, 0.0f, 0.45f);
-    float k = res * 4.0f; /* feedback up to self-osc */
-    float x = in - k * v->f[3];
-    /* soft clip input for musical resonance */
-    x = tanhf(x);
-    v->f[0] += g * (x        - v->f[0]);
-    v->f[1] += g * (v->f[0]  - v->f[1]);
-    v->f[2] += g * (v->f[1]  - v->f[2]);
-    v->f[3] += g * (v->f[2]  - v->f[3]);
+    float fc = clampf(cutoff_hz, 10.0f, SAMPLE_RATE * 0.45f);
+    float g  = 1.0f - expf(-TWO_PI * fc / SAMPLE_RATE);   /* 0..1, always stable */
+    float k  = res * 4.2f;                                 /* feedback to self-osc */
+    float makeup = 1.0f + 0.35f * k;                       /* keep passband level up */
+
+    float x = in * makeup - k * v->f[3];
+    x = tanhf(x);                                          /* input OTA limiting */
+    v->f[0] += g * (x          - tanhf(v->f[0]));
+    v->f[1] += g * (tanhf(v->f[0]) - tanhf(v->f[1]));
+    v->f[2] += g * (tanhf(v->f[1]) - tanhf(v->f[2]));
+    v->f[3] += g * (tanhf(v->f[2]) - tanhf(v->f[3]));
     return v->f[3];
 }
 
@@ -427,11 +433,17 @@ static void render_block(void *instance, int16_t *out_lr, int frames) {
                     v->p2 = (dt1h > 1e-9f) ? v->p1 * (dt2h / dt1h) : 0.0f;
                 v->p2 += dt2h; if (v->p2 >= 1.0f) v->p2 -= 1.0f;
 
+                /* METAL (service notes): with DCO-2 un-synced, TR107 re-clocks the
+                 * DCO-2 integrator on EVERY negative edge of BOTH the DCO-1 and
+                 * DCO-2 rectangulars -> inharmonic, "something like ring modulation". */
+                if (s->xmod == XM_METAL) {
+                    int r1 = v->p1 < 0.5f, r2 = v->p2 < 0.5f;
+                    if ((v->rect1_prev && !r1) || (v->rect2_prev && !r2)) v->p2 = 0.0f;
+                    v->rect1_prev = r1; v->rect2_prev = r2;
+                }
+
                 float o2 = (s->wave2 == WV2_NOISE) ? xf(&v->rng)
                                                    : osc_wave(s->wave2, v->p2, dt2h, &v->rng);
-                /* TODO(faithful) stage 2: METAL = TR107 re-clock on edges of both
-                 * rectangulars. Placeholder: ring-style cross modulation. */
-                if (s->xmod == XM_METAL) o2 *= o1;
 
                 float sk = lerpf(o1, o2, s->src_mix);
                 /* decimation biquad (TDF2) running at the oversampled rate */
@@ -467,7 +479,7 @@ static void render_block(void *instance, int16_t *out_lr, int frames) {
             mix += filt * amp * vvel;
         }
 
-        mix *= s->vca_level * (0.9f / N_VOICES) * 4.0f;
+        mix *= s->vca_level * (0.9f / N_VOICES) * 3.0f;
 
         /* ---- global chorus (TODO(faithful): BBD companding/voicing) ---- */
         float l = mix, r = mix;
@@ -492,7 +504,10 @@ static void render_block(void *instance, int16_t *out_lr, int frames) {
             r = mix * 0.6f + sr * 0.7f;
         }
 
-        l *= s->volume; r *= s->volume;
+        /* output stage: soft limit (transparent when quiet, tames stacked-voice
+         * peaks in unison/chords) then hard-clamp as a final guard */
+        l = tanhf(l * s->volume);
+        r = tanhf(r * s->volume);
         out_lr[n * 2]     = (int16_t)(clampf(l, -1.0f, 1.0f) * 32767.0f);
         out_lr[n * 2 + 1] = (int16_t)(clampf(r, -1.0f, 1.0f) * 32767.0f);
     }
