@@ -44,6 +44,18 @@ static inline float clampf(float x, float lo, float hi) {
 }
 static inline float lerpf(float a, float b, float t) { return a + (b - a) * t; }
 
+/* Padé tanh: within ~2% of tanhf for |x| < 3, exactly ±1 beyond (continuous
+ * there), several times cheaper. Used for the OTA saturation stages. */
+static inline float ftanh(float x) {
+    if (x >  3.0f) return  1.0f;
+    if (x < -3.0f) return -1.0f;
+    float x2 = x * x;
+    return x * (27.0f + x2) / (27.0f + 9.0f * x2);
+}
+
+/* modulation (pitch, cutoff, pulse width) is evaluated every CTL samples */
+#define CTL 8
+
 static float note_to_freq(float note) {
     return 440.0f * powf(2.0f, (note - 69.0f) / 12.0f);
 }
@@ -119,6 +131,10 @@ typedef struct {
     /* DC blocker (the time-fixed pulse carries a large offset) */
     float  dcb_x1, dcb_y1;
 
+    /* control-rate cache, refreshed every CTL samples */
+    float  k_f1, k_f2;      /* DCO frequencies, Hz */
+    float  k_g;             /* VCF integrator coefficient */
+
     uint32_t rng;
     float  drift_c, drift_f; /* slow drift for cutoff/pitch */
 } voice_t;
@@ -190,6 +206,7 @@ typedef struct {
     float cho_env_l, cho_env_r; /* compander: expander detectors */
 
     uint32_t grng;
+    int      idle_n;        /* samples since the last active voice */
 } synth_t;
 
 /* ── defaults ───────────────────────────────────────────────────────────── */
@@ -419,18 +436,22 @@ static inline float dco_tick(dco_t *d, float dt, int shape, float w,
  * reaching gentle self-oscillation near maximum. Clean-room model: a nonlinear
  * ladder with per-stage tanh saturation (OTA soft limiting) and a one-pole
  * exp-coefficient integrator for accurate, stable cutoff tracking. */
-static inline float ladder(voice_t *v, float in, float cutoff_hz, float res) {
+static inline float ladder_g(float cutoff_hz) {
     float fc = clampf(cutoff_hz, 10.0f, SAMPLE_RATE * 0.45f);
-    float g  = 1.0f - expf(-TWO_PI * fc / SAMPLE_RATE);   /* 0..1, always stable */
+    return 1.0f - expf(-TWO_PI * fc / SAMPLE_RATE);       /* 0..1, always stable */
+}
+
+static inline float ladder(voice_t *v, float in, float g, float res) {
     float k  = res * 4.2f;                                 /* feedback to self-osc */
     float makeup = 1.0f + 0.35f * k;                       /* keep passband level up */
 
-    float x = in * FILT_DRIVE * makeup - k * v->f[3];
-    x = tanhf(x);                                          /* input OTA limiting */
-    v->f[0] += g * (x          - tanhf(v->f[0]));
-    v->f[1] += g * (tanhf(v->f[0]) - tanhf(v->f[1]));
-    v->f[2] += g * (tanhf(v->f[1]) - tanhf(v->f[2]));
-    v->f[3] += g * (tanhf(v->f[2]) - tanhf(v->f[3]));
+    float x  = ftanh(in * FILT_DRIVE * makeup - k * v->f[3]); /* input OTA limiting */
+    float t0 = ftanh(v->f[0]), t1 = ftanh(v->f[1]);
+    float t2 = ftanh(v->f[2]), t3 = ftanh(v->f[3]);
+    v->f[0] += g * (x  - t0);
+    v->f[1] += g * (t0 - t1);
+    v->f[2] += g * (t1 - t2);
+    v->f[3] += g * (t2 - t3);
     return v->f[3] * (1.0f / FILT_DRIVE);
 }
 
@@ -446,7 +467,19 @@ static void render_block(void *instance, int16_t *out_lr, int frames) {
     const float lfo_hz = 0.05f * powf(600.0f, s->lfo_rate); /* 0.05 .. ~30 Hz */
     const float lfo_delay_s = time_knob(s->lfo_delay, 3.0f);
     const float mtune = s->master_tune * 0.01f;             /* cents -> semis */
-    const float oct = RANGE_OCT[1] * 0 + (s->octave - 2) * 12.0f;
+    const float oct = (s->octave - 2) * 12.0f;
+    const float hp_g = clampf(20.0f * powf(200.0f, s->hpf) / SAMPLE_RATE, 0.0f, 0.45f);
+
+    /* Idle: once no voice has sounded for longer than the chorus tail, skip all
+     * DSP (an empty slot then costs almost nothing). */
+    int any = 0;
+    for (int i = 0; i < N_VOICES; i++) any |= s->v[i].active;
+    if (!any) {
+        if (s->idle_n > 3 * CHORUS_MAXDL) { memset(out_lr, 0, sizeof(int16_t) * 2 * frames); return; }
+        s->idle_n += frames;
+    } else {
+        s->idle_n = 0;
+    }
 
     for (int n = 0; n < frames; n++) {
         float mix = 0.0f;
@@ -501,14 +534,25 @@ static void render_block(void *instance, int16_t *out_lr, int frames) {
             float pit_env = s->env_pitch * s->env_pitch * 24.0f
                           * (s->pitch_pol ? -envu : envu);                           /* ≤ 24 st */
 
-            float n1 = base + RANGE_OCT[s->range1]
-                     + (s->fm_lfo1 ? pit_lfo : 0.0f) + (s->fm_env1 ? pit_env : 0.0f);
-            float n2 = base + RANGE_OCT[s->range2] + s->tune2 + s->fine2 * 0.01f
-                     + (s->fm_lfo2 ? pit_lfo : 0.0f) + (s->fm_env2 ? pit_env : 0.0f);
+            /* ---- control rate: pitch -> Hz and cutoff -> coefficient every CTL
+             * samples (the JX's CPU refreshed these CVs only every ~10 ms) ---- */
+            if ((n & (CTL - 1)) == 0) {
+                float n1 = base + RANGE_OCT[s->range1]
+                         + (s->fm_lfo1 ? pit_lfo : 0.0f) + (s->fm_env1 ? pit_env : 0.0f);
+                float n2 = base + RANGE_OCT[s->range2] + s->tune2 + s->fine2 * 0.01f
+                         + (s->fm_lfo2 ? pit_lfo : 0.0f) + (s->fm_env2 ? pit_env : 0.0f);
+                const float fmax = SAMPLE_RATE * 0.45f;
+                v->k_f1 = clampf(note_to_freq(n1), 1.0f, fmax);
+                v->k_f2 = clampf(note_to_freq(n2), 1.0f, fmax);
 
-            const float fmax = SAMPLE_RATE * 0.45f;
-            float f1 = clampf(note_to_freq(n1), 1.0f, fmax);
-            float f2 = clampf(note_to_freq(n2), 1.0f, fmax);
+                float kf = s->key_follow * (v->note - 60) / 60.0f;
+                float cut = clampf(s->cutoff + kf
+                            + s->env_mod * (s->env_pol ? -envu : envu)
+                            + s->lfo_mod * lfo
+                            + v->drift_c * s->drift * 0.05f, 0.0f, 1.0f);
+                v->k_g = ladder_g(20.0f * powf(1000.0f, cut));   /* 20 Hz .. 20 kHz */
+            }
+            float f1 = v->k_f1, f2 = v->k_f2;
             float dt1 = f1 / SAMPLE_RATE, dt2 = f2 / SAMPLE_RATE;
 
             /* ---- DCO-1 ---- */
@@ -540,19 +584,11 @@ static void render_block(void *instance, int16_t *out_lr, int frames) {
             v->dcb_x1 = src; v->dcb_y1 = dcb; src = dcb;
 
             /* ---- VCF ---- */
-            float kf = s->key_follow * (v->note - 60) / 60.0f;
-            float cut = clampf(s->cutoff + kf
-                        + s->env_mod * (s->env_pol ? -envu : envu)
-                        + s->lfo_mod * lfo
-                        + v->drift_c * s->drift * 0.05f, 0.0f, 1.2f);
-            float cut_hz = 20.0f * powf(1000.0f, clampf(cut, 0.0f, 1.0f)); /* 20..20k */
-            float filt = ladder(v, src, cut_hz, s->resonance);
+            float filt = ladder(v, src, v->k_g, s->resonance);
 
-            /* non-resonant HPF (one-pole) */
+            /* non-resonant HPF (one-pole, up to ~4 kHz) */
             if (s->hpf > 0.001f) {
-                float hc = 20.0f * powf(200.0f, s->hpf) / SAMPLE_RATE; /* up to ~4k */
-                float g = clampf(hc, 0.0f, 0.45f);
-                v->hp_z += g * (filt - v->hp_z);
+                v->hp_z += hp_g * (filt - v->hp_z);
                 filt = filt - v->hp_z;
             }
 
