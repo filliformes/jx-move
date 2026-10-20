@@ -1,0 +1,89 @@
+{
+  "id": "jx-move",
+  "name": "JX-move",
+  "version": "0.1.0",
+  "api_version": 2,
+  "component_type": "sound_generator",
+  "description": "Faithful Roland JX-3P port — 6-voice DCO poly, 4-pole VCF, BBD chorus",
+  "author": "Filliformes",
+  "abbrev": "JX3P",
+  "dsp": "dsp.so",
+  "capabilities": {
+    "audio_out": true,
+    "midi_in": true,
+    "chainable": true,
+    "component_type": "sound_generator",
+    "ui_hierarchy": {
+      "modes": null,
+      "levels": {
+        "root": {
+          "name": "JX-move",
+          "knobs": ["cutoff","resonance","env_mod","src_mix","lfo_rate","attack","release","chorus"]
+        },
+        "osc": {
+          "name": "Oscillators",
+          "knobs": ["range1","wave1","range2","wave2","xmod","tune2","fine2","src_mix"]
+        },
+        "pitch": {
+          "name": "Pitch Mod",
+          "knobs": ["lfo_pitch","env_pitch","pitch_pol","fm_lfo1","fm_env1","fm_lfo2","fm_env2","octave"]
+        },
+        "filter": {
+          "name": "Filter",
+          "knobs": ["hpf","cutoff","resonance","lfo_mod","env_mod","key_follow","env_pol","vca_mode"]
+        },
+        "envlfo": {
+          "name": "Env / LFO",
+          "knobs": ["attack","decay","sustain","release","lfo_wave","lfo_rate","lfo_delay","vca_level"]
+        },
+        "patch": {
+          "name": "Patch",
+          "knobs": ["preset","rnd_patch","init","master_tune","bend_range","poly","volume","drift"]
+        }
+      }
+    },
+    "chain_params": [
+      {"key": "cutoff", "name": "Cutoff", "type": "float", "min": 0, "max": 1, "step": 0.01},
+      {"key": "resonance", "name": "Resonance", "type": "float", "min": 0, "max": 1, "step": 0.01},
+      {"key": "env_mod", "name": "Env Mod", "type": "float", "min": 0, "max": 1, "step": 0.01},
+      {"key": "src_mix", "name": "Source Mix", "type": "float", "min": 0, "max": 1, "step": 0.01},
+      {"key": "lfo_rate", "name": "LFO Rate", "type": "float", "min": 0, "max": 1, "step": 0.01},
+      {"key": "attack", "name": "Attack", "type": "float", "min": 0, "max": 1, "step": 0.01},
+      {"key": "decay", "name": "Decay", "type": "float", "min": 0, "max": 1, "step": 0.01},
+      {"key": "sustain", "name": "Sustain", "type": "float", "min": 0, "max": 1, "step": 0.01},
+      {"key": "release", "name": "Release", "type": "float", "min": 0, "max": 1, "step": 0.01},
+      {"key": "chorus", "name": "Chorus", "type": "enum", "options": ["Off","I","II"]},
+      {"key": "range1", "name": "Range 1", "type": "enum", "options": ["16'","8'","4'"]},
+      {"key": "wave1", "name": "Wave 1", "type": "enum", "options": ["Pulse","Square","Saw"]},
+      {"key": "range2", "name": "Range 2", "type": "enum", "options": ["16'","8'","4'"]},
+      {"key": "wave2", "name": "Wave 2", "type": "enum", "options": ["Pulse","Square","Saw","Noise"]},
+      {"key": "xmod", "name": "Cross Mod", "type": "enum", "options": ["Off","Sync","Metal"]},
+      {"key": "tune2", "name": "DCO2 Tune", "type": "float", "min": -12, "max": 12, "step": 1},
+      {"key": "fine2", "name": "DCO2 Fine", "type": "float", "min": -50, "max": 50, "step": 1},
+      {"key": "lfo_pitch", "name": "LFO>Pitch", "type": "float", "min": 0, "max": 1, "step": 0.01},
+      {"key": "env_pitch", "name": "Env>Pitch", "type": "float", "min": 0, "max": 1, "step": 0.01},
+      {"key": "pitch_pol", "name": "Pitch Pol", "type": "enum", "options": ["Normal","Invert"]},
+      {"key": "fm_lfo1", "name": "FM LFO 1", "type": "enum", "options": ["Off","On"]},
+      {"key": "fm_env1", "name": "FM Env 1", "type": "enum", "options": ["Off","On"]},
+      {"key": "fm_lfo2", "name": "FM LFO 2", "type": "enum", "options": ["Off","On"]},
+      {"key": "fm_env2", "name": "FM Env 2", "type": "enum", "options": ["Off","On"]},
+      {"key": "octave", "name": "Octave", "type": "enum", "options": ["-2","-1","0","+1","+2"]},
+      {"key": "hpf", "name": "HPF", "type": "float", "min": 0, "max": 1, "step": 0.01},
+      {"key": "lfo_mod", "name": "LFO Mod", "type": "float", "min": 0, "max": 1, "step": 0.01},
+      {"key": "key_follow", "name": "Pitch Follow", "type": "float", "min": 0, "max": 1, "step": 0.01},
+      {"key": "env_pol", "name": "Env Pol", "type": "enum", "options": ["Normal","Invert"]},
+      {"key": "vca_mode", "name": "VCA Mode", "type": "enum", "options": ["Env","Gate"]},
+      {"key": "lfo_wave", "name": "LFO Wave", "type": "enum", "options": ["Triangle","Square","Random"]},
+      {"key": "lfo_delay", "name": "LFO Delay", "type": "float", "min": 0, "max": 1, "step": 0.01},
+      {"key": "vca_level", "name": "VCA Level", "type": "float", "min": 0, "max": 1, "step": 0.01},
+      {"key": "preset", "name": "Preset", "type": "int", "min": 0, "max": 0, "step": 1},
+      {"key": "rnd_patch", "name": "Rnd Patch", "access": "write"},
+      {"key": "init", "name": "Init", "access": "write"},
+      {"key": "master_tune", "name": "Master Tune", "type": "float", "min": -50, "max": 50, "step": 1},
+      {"key": "bend_range", "name": "Bend Range", "type": "int", "min": 0, "max": 12, "step": 1},
+      {"key": "poly", "name": "Polyphony", "type": "enum", "options": ["6 Voice","Unison","Mono"]},
+      {"key": "volume", "name": "Volume", "type": "float", "min": 0, "max": 1, "step": 0.01},
+      {"key": "drift", "name": "Drift", "type": "float", "min": 0, "max": 1, "step": 0.01}
+    ]
+  }
+}
