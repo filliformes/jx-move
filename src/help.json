@@ -70,11 +70,12 @@
     {
       "title": "Patch",
       "lines": [
-        "Patch 01-32: the JX-3P factory",
-        "bank C1-D16, from the original",
-        "data cassette. 33-65: JX-move",
-        "originals (33 = Init). Random,",
-        "Init, Master Tune, Bend Range,",
+        "01-32: preset banks A1-B16, as",
+        "on the JX-3P panel (rebuilt).",
+        "33-64: factory bank C1-D16, from",
+        "the original data cassette.",
+        "65-97: JX-move originals (Init).",
+        "Random, Init, Master Tune, Bend,",
         "Key Assign, Volume, Drift."
       ]
     },

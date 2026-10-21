@@ -26,11 +26,14 @@ built for the [Schwung](https://github.com/charlesvestal/schwung) framework.
 - Not velocity-sensitive, like the original keyboard. HOLD pedal (CC64). Mono/Unison remember held notes.
 - **Drift** modelled on the two master oscillators (DCO-1 vs DCO-2 beat slowly) plus per-voice
   filter/VCA tolerances.
-- **The JX-3P factory bank** — patches 01–32 are the original programmable bank C1–D16,
+- **Preset banks A1–B16** (01–32) — the 32 ROM presets named on the JX-3P's front panel
+  (String I … Jet). Rebuilt by ear-reference on this engine in Roland's own C/D programming
+  style; no dump of the ROM banks is public yet, so these are reconstructions.
+- **The JX-3P factory bank** — patches 33–64 are the original programmable bank C1–D16,
   decoded from Roland's factory data cassette (every record checksum-verified, both tape copies
   agreeing). Knob positions are the tape's own pot readings; the engine's filter, envelope, VCA
   and LFO-depth laws were calibrated so the bank speaks at the levels and brightness it was voiced for.
-- **33 JX-move originals** (34–65; 33 is Init) — pads, brass, keys, bass, leads, sync/metal and FX.
+- **33 JX-move originals** (65–97; 65 is Init) — pads, brass, keys, bass, leads, sync/metal and FX.
   Loading a patch keeps your octave, tuning, bend range, volume and drift.
 - **Mod wheel = the JX's LFO Trigger**: on a DCO whose LFO switch is off, the wheel brings in
   vibrato at the patch's LFO Depth (owner's manual, Note 2).
@@ -48,7 +51,7 @@ Knobs 1–8 edit the current page.
 | **Freq Mod** | LFO Depth · ENV Depth · ENV Polarity · DCO-1 LFO · DCO-1 ENV · DCO-2 LFO · DCO-2 ENV · Octave |
 | **VCF / VCA** | HPF · Cutoff Freq · Resonance · LFO Mod · ENV Mod · Pitch Follow · ENV Polarity · VCA Mode |
 | **ENV / LFO** | Attack · Decay · Sustain · Release · LFO Waveform · LFO Rate · LFO Delay Time · VCA Level |
-| **Patch** | Patch (01–65) · Random · Init · Master Tune · Bend Range · Key Assign · Volume · Drift |
+| **Patch** | Patch (01–97) · Random · Init · Master Tune · Bend Range · Key Assign · Volume · Drift |
 
 ## Building
 

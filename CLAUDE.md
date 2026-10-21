@@ -51,7 +51,7 @@ exchanged **0–10** at the API boundary (`PANEL_SCALE`, `is_panel_key`; `min 0 
 display_format "%.1f"`) while the engine stays 0–1. State carries `"panel":"10"`; untagged
 (legacy) states are lifted ×10 on load. Switch positions in panel words (ENV/Gate, Pos/Neg,
 Sine/Square/Random, Poly/Unison/Mono); `legacy_alias()` still accepts the old names. Patches
-show numbered ("01 C1", "33 Init"); `parse_preset` accepts numbered or bare names. Test harnesses drive
+show numbered ("01 A1 String I", "33 C1", "65 Init"); `parse_preset` accepts numbered or bare names. Test harnesses drive
 the engine in 0–1 with `-DPANEL_SCALE=1.0f`; `ui.c`/`face.c` test the real 0–10 wire.
 The C CHAIN_PARAMS / UI_HIERARCHY / module.json are generated together (scratchpad `panel.py`
 pattern) — keep them identical.
@@ -98,10 +98,12 @@ When changing a page's knobs, update BOTH the C `get_param("ui_hierarchy")` stri
    a ring-mod placeholder).
 3. **VCF** — replace the ladder stand-in with a clean-room IR3109 OTA 4-pole model.
 4. **Chorus** — replace the modulated-delay stand-in with BBD companding/voicing.
-5. ~~Presets~~ — DONE: 65 patches in `PRESETS[]`: 01–32 = the JX-3P factory bank C1–D16,
+5. ~~Presets~~ — DONE: 97 patches in `PRESETS[]`: 01–32 = ROM banks A1–B16 (front-panel names,
+   RECONSTRUCTED — replace with a tape dump of A/B copied into C/D via Edit Write), 33–64 = the
+   JX-3P factory bank C1–D16,
    decoded from Roland's factory data cassette (checksum-verified; user OK'd publishing),
-   then the `/* ── JX-move originals ── */` marker and 33 originals (Init is 33; `set_defaults`
-   finds it by name). Names must match the `preset` options in `CHAIN_PARAMS` and `module.json`.
+   then the `/* ── JX-move originals ── */` marker and 33 originals (Init is 65; `set_defaults`
+   finds it by name; Init is now 65, the original "Sync Sweep" became "Sync Rise"). Names must match the `preset` options in `CHAIN_PARAMS` and `module.json`.
    Never retune factory rows to fit a law change — change the law, convert only the originals.
 
 ## Critical constraints (Schwung)
