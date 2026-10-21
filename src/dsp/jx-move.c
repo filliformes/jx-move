@@ -299,6 +299,7 @@ typedef struct {
     float cho_buf[CHORUS_MAXDL];
     int   cho_w;
     float cho_ph;
+    float cho_lp;           /* R102/C104 input pole in front of each MN3009 */
     biquad_t cho_pre[2];
     biquad_t cho_post[2][2];
 
@@ -721,7 +722,10 @@ static void render_block(void *instance, int16_t *out_lr, int frames) {
      * six voices on one note, so it is pulled down. */
     const float mode_gain = (s->poly == POLY_MONO) ? 1.6f : (s->poly == POLY_UNISON) ? 0.85f : 1.0f;
     const float gain_k = OUT_GAIN * mode_gain;
-    const float cho_rate = (s->chorus == CHO_II) ? 0.5f : 0.25f;          /* Hz */
+    /* Sweep = IC2 Schmitt + integrator: +-11.2 V thresholds (R45/R44), C15 0.1u
+     * charged through R43 220k from the R46/R42 divider -> 2.45 s period, 0.41 Hz
+     * (confirmed on Roland's demo audio). Mode II is the approved extra: 2x. */
+    const float cho_rate = (s->chorus == CHO_II) ? 0.82f : 0.41f;          /* Hz */
 
     for (int n = 0; n < frames; n++) {
         /* ---- 10 ms knob smoothing ---- */
@@ -883,7 +887,9 @@ static void render_block(void *instance, int16_t *out_lr, int frames) {
          * post-filter. Channel 1 -> left, channel 2 -> right, each added to the
          * dry signal. The BBD path always runs, so switching it on doesn't click. */
         float x = biquad(&s->cho_pre[1], biquad(&s->cho_pre[0], mix));
-        s->cho_buf[s->cho_w] = 2.0f * ftanh(0.5f * x)          /* BBD headroom */
+        s->cho_lp += 0.6416f * (x - s->cho_lp);    /* 10k / 2.2n = 7.2 kHz (same on both channels) */
+        if (fabsf(s->cho_lp) < 1e-20f) s->cho_lp = 0.0f;
+        s->cho_buf[s->cho_w] = 2.0f * ftanh(0.5f * s->cho_lp)  /* BBD headroom */
                              + 0.00008f * xf(&s->grng);         /* MN3009 noise floor */
 
         s->cho_ph += cho_rate / SAMPLE_RATE;
@@ -894,7 +900,10 @@ static void render_block(void *instance, int16_t *out_lr, int frames) {
          * 256 / (2 f_clk), so the delay curve is 1/(triangle): ~1.66 .. 5.35 ms. */
         float wet[2];
         for (int c = 0; c < 2; c++) {
-            float fclk = 50500.0f + 26600.0f * (c ? -tri : tri);
+            /* channel 2 runs ~15% slower: the two clock VCOs are trimmed apart
+             * (VR8/VR9, part tolerances) -- fitted to Roland's demo audio, it is
+             * what gives the JX its once-per-sweep swell, even summed to mono */
+            float fclk = (50500.0f + 26600.0f * (c ? -tri : tri)) * (c ? 0.85f : 1.0f);
             float d = (SAMPLE_RATE * 128.0f) / fclk;                        /* samples */
             float rp = (float)s->cho_w - d;
             if (rp < 0.0f) rp += CHORUS_MAXDL;
@@ -905,9 +914,11 @@ static void render_block(void *instance, int16_t *out_lr, int frames) {
         s->cho_w = (s->cho_w + 1) & (CHORUS_MAXDL - 1);
 
         float l = mix, r = mix;
+        /* Output mixer IC8: dry via R19/R22 47k, BBD via R21/R23 39k, 100k feedback
+         * -> the wet channel sits 1.2x (+1.6 dB) above the dry. */
         if (s->chorus != CHO_OFF) {
-            l = mix * 0.6f + wet[0] * 0.6f;
-            r = mix * 0.6f + wet[1] * 0.6f;
+            l = mix * 0.6f + wet[0] * 0.723f;
+            r = mix * 0.6f + wet[1] * 0.723f;
         }
 
         /* output stage: transparent soft limiter + hard-clamp guard */

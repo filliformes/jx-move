@@ -26,8 +26,9 @@ Full reverse-engineering notes and the agreed page/knob map: **`design-spec.md`*
 - **VCA** CV through two 2.2 ms RC poles (R103/C102, R104/C103) — also de-clicks Gate mode.
 - **HPF**: one first-order HPF on the summed voices (after the mixer, before the chorus).
 - **Chorus**: shared 4th-order Butterworth pre-filter (~10 kHz) -> two MN3009 BBDs swept by one
-  triangle and its inverse (0.25 Hz, delay 1.66–5.35 ms via the clock VCO), each with its own
-  Butterworth post-filter; L = dry + BBD1, R = dry + BBD2. No compander (none on the board).
+  triangle and its inverse (0.41 Hz from the IC2 sweep values, confirmed on Roland audio; delay 1.66–5.35 ms,
+  channel 2 clocked 15% slower = VCO trim mismatch), a 7.2 kHz R102/C104 pole, each with its own
+  Butterworth post-filter; mixer IC8: L = dry + 1.2·BBD1, R = dry + 1.2·BBD2 (47k vs 39k). No compander (none on the board).
 - **Drift**: DCO-1 and DCO-2 have separate master oscillators (mTR10/mTR11) that wander
   independently (≤ ±6 cents at Drift 1); per-voice VCF/VCA component tolerances.
 
