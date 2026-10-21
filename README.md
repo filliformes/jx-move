@@ -29,16 +29,18 @@ built for the [Schwung](https://github.com/charlesvestal/schwung) framework.
 
 ## Pages & controls
 
-Browse pages with the jog wheel; Knobs 1–8 edit the current page.
+The interface speaks the PG-200 programmer's language: section-named pages, panel names, and every
+continuous knob on a **0–10 scale** like the printed panel. Browse pages with the jog wheel;
+Knobs 1–8 edit the current page.
 
 | Page | Knobs 1–8 |
 |------|-----------|
-| **Root** | Cutoff · Resonance · Env Mod · Source Mix · LFO Rate · Attack · Release · Chorus |
-| **Oscillators** | Range 1 · Wave 1 · Range 2 · Wave 2 · Cross Mod · DCO2 Tune · Fine · Source Mix |
-| **Pitch Mod** | LFO→Pitch · Env→Pitch · Pitch Pol · FM-LFO1 · FM-ENV1 · FM-LFO2 · FM-ENV2 · Octave |
-| **Filter** | HPF · Cutoff · Resonance · LFO Mod · Env Mod · Pitch Follow · Env Pol · VCA Mode |
-| **Env / LFO** | Attack · Decay · Sustain · Release · LFO Wave · LFO Rate · LFO Delay · VCA Level |
-| **Patch** | Preset · Rnd Patch · Init · Master Tune · Bend Range · Polyphony · Volume · Drift |
+| **Main** | Cutoff Freq · Resonance · ENV Mod · Source Mix · LFO Rate · Attack · Release · Chorus |
+| **DCO-1 / DCO-2** | DCO-1 Range · DCO-1 Waveform · DCO-2 Range · DCO-2 Waveform · Cross Mod · DCO-2 Tune · DCO-2 Fine Tune · Source Mix |
+| **Freq Mod** | LFO Depth · ENV Depth · ENV Polarity · DCO-1 LFO · DCO-1 ENV · DCO-2 LFO · DCO-2 ENV · Octave |
+| **VCF / VCA** | HPF · Cutoff Freq · Resonance · LFO Mod · ENV Mod · Pitch Follow · ENV Polarity · VCA Mode |
+| **ENV / LFO** | Attack · Decay · Sustain · Release · LFO Waveform · LFO Rate · LFO Delay Time · VCA Level |
+| **Patch** | Patch (01–33) · Random · Init · Master Tune · Bend Range · Key Assign · Volume · Drift |
 
 ## Building
 

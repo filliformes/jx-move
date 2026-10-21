@@ -4,75 +4,76 @@
     {
       "title": "About",
       "lines": [
-        "Roland JX-3P port, modelled on the",
-        "service-notes circuit. 6 voices, two",
-        "DCOs each, IR3109 4-pole VCF, one",
-        "ADSR, one LFO, dual-BBD chorus.",
-        "Not velocity-sensitive, like the",
-        "original. CC64 = HOLD pedal."
+        "Roland JX-3P, modelled on its",
+        "service-notes circuit. 6 voices,",
+        "2 DCOs each, IR3109 VCF, one ENV,",
+        "one LFO, dual-BBD chorus. Knobs",
+        "read 0-10 like the PG-200 panel.",
+        "No velocity. CC64 = HOLD pedal."
       ]
     },
     {
-      "title": "JX-move (root)",
+      "title": "Main",
       "lines": [
-        "Cutoff, Resonance, Env Mod, Source",
-        "Mix, LFO Rate, Attack, Release,",
-        "Chorus. Jog: Oscillators, Pitch",
-        "Mod, Filter, Env / LFO, Patch."
+        "Cutoff Freq, Resonance, ENV Mod,",
+        "Source Mix, LFO Rate, Attack,",
+        "Release, Chorus. Jog: DCO-1 /",
+        "DCO-2, Freq Mod, VCF / VCA,",
+        "ENV / LFO, Patch."
       ]
     },
     {
-      "title": "Oscillators",
+      "title": "DCO-1 / DCO-2",
       "lines": [
-        "Range 16'/8'/4' per DCO. DCO-1:",
-        "Pulse/Square/Saw. DCO-2 adds Noise.",
-        "Pulse = the JX's fixed-time pulse:",
-        "thin low, fuller high. Cross Mod:",
-        "Sync = hard sync to DCO-1. Metal =",
-        "DCO-2 ramp reset by both DCOs",
-        "(clangy). DCO2 Tune/Fine, Source Mix."
+        "Range 16'/8'/4'. Waveform: Pulse,",
+        "Square, Saw (DCO-2 adds Noise).",
+        "The JX pulse is thin low, fuller",
+        "high. Cross Mod: Sync locks DCO-2",
+        "to DCO-1; Metal resets DCO-2 from",
+        "both (clang). Tune, Fine Tune,",
+        "Source Mix."
       ]
     },
     {
-      "title": "Pitch Mod",
+      "title": "Freq Mod",
       "lines": [
-        "LFO>Pitch and Env>Pitch depths,",
-        "Pitch Pol inverts the envelope.",
-        "FM LFO/Env 1 and 2 switch each mod",
-        "on per DCO (Env>DCO-2 + Sync =",
-        "sync sweep). Octave transposes."
+        "LFO Depth and ENV Depth for the",
+        "DCOs, ENV Polarity Pos/Neg. The",
+        "DCO-1/DCO-2 LFO and ENV switches",
+        "route them per DCO (DCO-2 ENV +",
+        "Sync = sync sweep). Octave."
       ]
     },
     {
-      "title": "Filter",
+      "title": "VCF / VCA",
       "lines": [
-        "HPF (one, on the voice mix), Cutoff,",
-        "Resonance (self-oscillates near",
-        "max; bass thins as it rises), LFO",
-        "Mod, Env Mod, Pitch Follow (100% =",
-        "1:1), Env Pol, VCA Mode Env/Gate."
+        "HPF (one, on the voice mix), Cutoff",
+        "Freq, Resonance (self-oscillates;",
+        "bass thins as it rises), LFO Mod,",
+        "ENV Mod, Pitch Follow (10 = 1:1),",
+        "ENV Polarity, VCA Mode ENV/Gate."
       ]
     },
     {
-      "title": "Env / LFO",
+      "title": "ENV / LFO",
       "lines": [
-        "One ADSR per voice drives VCA, VCF",
-        "and pitch. LFO Wave Tri/Square/",
-        "Random, Rate, Delay (fade-in per",
-        "voice). VCA Level. Like the JX CPU,",
-        "env and LFO step every 10 ms."
+        "Attack, Decay, Sustain, Release:",
+        "one ENV per voice for VCA, VCF and",
+        "pitch. LFO Waveform Tri/Square/",
+        "Random, Rate, Delay Time. VCA",
+        "Level. ENV and LFO step every 10",
+        "ms, like the JX's CPU."
       ]
     },
     {
       "title": "Patch",
       "lines": [
-        "Preset (33), Rnd Patch, Init, Master",
-        "Tune (cents), Bend Range (st),",
-        "Polyphony: 6 Voice / Unison / Mono.",
-        "Volume. Drift = DCO-1 vs DCO-2 clock",
-        "wander + per-voice tolerances.",
-        "Presets keep octave, tune, bend,",
-        "volume and drift."
+        "Patch 01-33, Random, Init, Master",
+        "Tune (ct), Bend Range (st), Key",
+        "Assign Poly/Unison/Mono, Volume,",
+        "Drift (DCO-1 vs DCO-2 clocks +",
+        "voice tolerances). Patches keep",
+        "octave, tune, bend, volume, drift."
       ]
     },
     {

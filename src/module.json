@@ -31,19 +31,19 @@
           "params": [
             {
               "level": "osc",
-              "label": "Oscillators"
+              "label": "DCO-1 / DCO-2"
             },
             {
               "level": "pitch",
-              "label": "Pitch Mod"
+              "label": "Freq Mod"
             },
             {
               "level": "filter",
-              "label": "Filter"
+              "label": "VCF / VCA"
             },
             {
               "level": "envlfo",
-              "label": "Env / LFO"
+              "label": "ENV / LFO"
             },
             {
               "level": "patch",
@@ -52,7 +52,7 @@
           ]
         },
         "osc": {
-          "name": "Oscillators",
+          "name": "DCO-1 / DCO-2",
           "knobs": [
             "range1",
             "wave1",
@@ -75,7 +75,7 @@
           ]
         },
         "pitch": {
-          "name": "Pitch Mod",
+          "name": "Freq Mod",
           "knobs": [
             "lfo_pitch",
             "env_pitch",
@@ -98,7 +98,7 @@
           ]
         },
         "filter": {
-          "name": "Filter",
+          "name": "VCF / VCA",
           "knobs": [
             "hpf",
             "cutoff",
@@ -121,7 +121,7 @@
           ]
         },
         "envlfo": {
-          "name": "Env / LFO",
+          "name": "ENV / LFO",
           "knobs": [
             "attack",
             "decay",
@@ -171,79 +171,98 @@
     "chain_params": [
       {
         "key": "cutoff",
-        "name": "Cutoff",
+        "name": "Cutoff Freq",
+        "short_name": "FREQ",
         "type": "float",
         "min": 0,
-        "max": 1,
-        "step": 0.01
+        "max": 10,
+        "step": 0.1,
+        "display_format": "%.1f"
       },
       {
         "key": "resonance",
         "name": "Resonance",
+        "short_name": "RES",
         "type": "float",
         "min": 0,
-        "max": 1,
-        "step": 0.01
+        "max": 10,
+        "step": 0.1,
+        "display_format": "%.1f"
       },
       {
         "key": "env_mod",
-        "name": "Env Mod",
+        "name": "ENV Mod",
+        "short_name": "ENV",
         "type": "float",
         "min": 0,
-        "max": 1,
-        "step": 0.01
+        "max": 10,
+        "step": 0.1,
+        "display_format": "%.1f"
       },
       {
         "key": "src_mix",
         "name": "Source Mix",
+        "short_name": "MIX",
         "type": "float",
         "min": 0,
-        "max": 1,
-        "step": 0.01
+        "max": 10,
+        "step": 0.1,
+        "display_format": "%.1f"
       },
       {
         "key": "lfo_rate",
         "name": "LFO Rate",
+        "short_name": "RATE",
         "type": "float",
         "min": 0,
-        "max": 1,
-        "step": 0.01
+        "max": 10,
+        "step": 0.1,
+        "display_format": "%.1f"
       },
       {
         "key": "attack",
         "name": "Attack",
+        "short_name": "A",
         "type": "float",
         "min": 0,
-        "max": 1,
-        "step": 0.01
+        "max": 10,
+        "step": 0.1,
+        "display_format": "%.1f"
       },
       {
         "key": "decay",
         "name": "Decay",
+        "short_name": "D",
         "type": "float",
         "min": 0,
-        "max": 1,
-        "step": 0.01
+        "max": 10,
+        "step": 0.1,
+        "display_format": "%.1f"
       },
       {
         "key": "sustain",
         "name": "Sustain",
+        "short_name": "S",
         "type": "float",
         "min": 0,
-        "max": 1,
-        "step": 0.01
+        "max": 10,
+        "step": 0.1,
+        "display_format": "%.1f"
       },
       {
         "key": "release",
         "name": "Release",
+        "short_name": "R",
         "type": "float",
         "min": 0,
-        "max": 1,
-        "step": 0.01
+        "max": 10,
+        "step": 0.1,
+        "display_format": "%.1f"
       },
       {
         "key": "chorus",
         "name": "Chorus",
+        "short_name": "CHOR",
         "type": "enum",
         "options": [
           "Off",
@@ -253,7 +272,8 @@
       },
       {
         "key": "range1",
-        "name": "Range 1",
+        "name": "DCO-1 Range",
+        "short_name": "RNG1",
         "type": "enum",
         "options": [
           "16'",
@@ -263,7 +283,8 @@
       },
       {
         "key": "wave1",
-        "name": "Wave 1",
+        "name": "DCO-1 Waveform",
+        "short_name": "WAV1",
         "type": "enum",
         "options": [
           "Pulse",
@@ -273,7 +294,8 @@
       },
       {
         "key": "range2",
-        "name": "Range 2",
+        "name": "DCO-2 Range",
+        "short_name": "RNG2",
         "type": "enum",
         "options": [
           "16'",
@@ -283,7 +305,8 @@
       },
       {
         "key": "wave2",
-        "name": "Wave 2",
+        "name": "DCO-2 Waveform",
+        "short_name": "WAV2",
         "type": "enum",
         "options": [
           "Pulse",
@@ -295,6 +318,7 @@
       {
         "key": "xmod",
         "name": "Cross Mod",
+        "short_name": "XMOD",
         "type": "enum",
         "options": [
           "Off",
@@ -304,7 +328,8 @@
       },
       {
         "key": "tune2",
-        "name": "DCO2 Tune",
+        "name": "DCO-2 Tune",
+        "short_name": "TUNE",
         "type": "int",
         "min": -12,
         "max": 12,
@@ -313,7 +338,8 @@
       },
       {
         "key": "fine2",
-        "name": "DCO2 Fine",
+        "name": "DCO-2 Fine Tune",
+        "short_name": "FINE",
         "type": "int",
         "min": -50,
         "max": 50,
@@ -322,32 +348,38 @@
       },
       {
         "key": "lfo_pitch",
-        "name": "LFO>Pitch",
+        "name": "LFO Depth",
+        "short_name": "LFO",
         "type": "float",
         "min": 0,
-        "max": 1,
-        "step": 0.01
+        "max": 10,
+        "step": 0.1,
+        "display_format": "%.1f"
       },
       {
         "key": "env_pitch",
-        "name": "Env>Pitch",
+        "name": "ENV Depth",
+        "short_name": "ENV",
         "type": "float",
         "min": 0,
-        "max": 1,
-        "step": 0.01
+        "max": 10,
+        "step": 0.1,
+        "display_format": "%.1f"
       },
       {
         "key": "pitch_pol",
-        "name": "Pitch Pol",
+        "name": "ENV Polarity",
+        "short_name": "POL",
         "type": "enum",
         "options": [
-          "Normal",
-          "Invert"
+          "Pos",
+          "Neg"
         ]
       },
       {
         "key": "fm_lfo1",
-        "name": "FM LFO 1",
+        "name": "DCO-1 LFO",
+        "short_name": "LFO1",
         "type": "enum",
         "options": [
           "Off",
@@ -356,7 +388,8 @@
       },
       {
         "key": "fm_env1",
-        "name": "FM Env 1",
+        "name": "DCO-1 ENV",
+        "short_name": "ENV1",
         "type": "enum",
         "options": [
           "Off",
@@ -365,7 +398,8 @@
       },
       {
         "key": "fm_lfo2",
-        "name": "FM LFO 2",
+        "name": "DCO-2 LFO",
+        "short_name": "LFO2",
         "type": "enum",
         "options": [
           "Off",
@@ -374,7 +408,8 @@
       },
       {
         "key": "fm_env2",
-        "name": "FM Env 2",
+        "name": "DCO-2 ENV",
+        "short_name": "ENV2",
         "type": "enum",
         "options": [
           "Off",
@@ -384,6 +419,7 @@
       {
         "key": "octave",
         "name": "Octave",
+        "short_name": "OCT",
         "type": "enum",
         "options": [
           "-2",
@@ -396,124 +432,141 @@
       {
         "key": "hpf",
         "name": "HPF",
+        "short_name": "HPF",
         "type": "float",
         "min": 0,
-        "max": 1,
-        "step": 0.01
+        "max": 10,
+        "step": 0.1,
+        "display_format": "%.1f"
       },
       {
         "key": "lfo_mod",
         "name": "LFO Mod",
+        "short_name": "LFO",
         "type": "float",
         "min": 0,
-        "max": 1,
-        "step": 0.01
+        "max": 10,
+        "step": 0.1,
+        "display_format": "%.1f"
       },
       {
         "key": "key_follow",
         "name": "Pitch Follow",
+        "short_name": "PFOL",
         "type": "float",
         "min": 0,
-        "max": 1,
-        "step": 0.01
+        "max": 10,
+        "step": 0.1,
+        "display_format": "%.1f"
       },
       {
         "key": "env_pol",
-        "name": "Env Pol",
+        "name": "ENV Polarity",
+        "short_name": "POL",
         "type": "enum",
         "options": [
-          "Normal",
-          "Invert"
+          "Pos",
+          "Neg"
         ]
       },
       {
         "key": "vca_mode",
         "name": "VCA Mode",
+        "short_name": "MODE",
         "type": "enum",
         "options": [
-          "Env",
+          "ENV",
           "Gate"
         ]
       },
       {
         "key": "lfo_wave",
-        "name": "LFO Wave",
+        "name": "LFO Waveform",
+        "short_name": "WAVE",
         "type": "enum",
         "options": [
-          "Triangle",
+          "Tri",
           "Square",
           "Random"
         ]
       },
       {
         "key": "lfo_delay",
-        "name": "LFO Delay",
+        "name": "LFO Delay Time",
+        "short_name": "DELAY",
         "type": "float",
         "min": 0,
-        "max": 1,
-        "step": 0.01
+        "max": 10,
+        "step": 0.1,
+        "display_format": "%.1f"
       },
       {
         "key": "vca_level",
         "name": "VCA Level",
+        "short_name": "LEVEL",
         "type": "float",
         "min": 0,
-        "max": 1,
-        "step": 0.01
+        "max": 10,
+        "step": 0.1,
+        "display_format": "%.1f"
       },
       {
         "key": "preset",
-        "name": "Preset",
+        "name": "Patch",
+        "short_name": "PATCH",
         "type": "enum",
         "options": [
-          "Init",
-          "JX Strings",
-          "Silk Pad",
-          "Glass Pad",
-          "Warm Choir",
-          "Slow Sweep",
-          "Space Drift",
-          "Poly Brass",
-          "Soft Horns",
-          "Brass Stab",
-          "JX Piano",
-          "Poly Clav",
-          "Organ",
-          "Harpsi",
-          "Bell Keys",
-          "Poly Bass",
-          "Fat Unison",
-          "Pluck Bass",
-          "Sub Square",
-          "Sync Bass",
-          "Sync Lead",
-          "Unison Lead",
-          "Square Lead",
-          "Metal Lead",
-          "Whistle",
-          "Metal Bells",
-          "Clang",
-          "Sync Sweep",
-          "Laser",
-          "Noise Wind",
-          "Random Bleeps",
-          "Wobble",
-          "Siren"
+          "01 Init",
+          "02 JX Strings",
+          "03 Silk Pad",
+          "04 Glass Pad",
+          "05 Warm Choir",
+          "06 Slow Sweep",
+          "07 Space Drift",
+          "08 Poly Brass",
+          "09 Soft Horns",
+          "10 Brass Stab",
+          "11 JX Piano",
+          "12 Poly Clav",
+          "13 Organ",
+          "14 Harpsi",
+          "15 Bell Keys",
+          "16 Poly Bass",
+          "17 Fat Unison",
+          "18 Pluck Bass",
+          "19 Sub Square",
+          "20 Sync Bass",
+          "21 Sync Lead",
+          "22 Unison Lead",
+          "23 Square Lead",
+          "24 Metal Lead",
+          "25 Whistle",
+          "26 Metal Bells",
+          "27 Clang",
+          "28 Sync Sweep",
+          "29 Laser",
+          "30 Noise Wind",
+          "31 Random Bleeps",
+          "32 Wobble",
+          "33 Siren"
         ]
       },
       {
         "key": "rnd_patch",
-        "name": "Rnd Patch",
+        "name": "Random",
+        "short_name": "RND",
         "access": "write"
       },
       {
         "key": "init",
         "name": "Init",
+        "short_name": "INIT",
         "access": "write"
       },
       {
         "key": "master_tune",
         "name": "Master Tune",
+        "short_name": "MTUNE",
         "type": "int",
         "min": -50,
         "max": 50,
@@ -523,6 +576,7 @@
       {
         "key": "bend_range",
         "name": "Bend Range",
+        "short_name": "BEND",
         "type": "int",
         "min": 0,
         "max": 12,
@@ -531,10 +585,11 @@
       },
       {
         "key": "poly",
-        "name": "Polyphony",
+        "name": "Key Assign",
+        "short_name": "ASSGN",
         "type": "enum",
         "options": [
-          "6 Voice",
+          "Poly",
           "Unison",
           "Mono"
         ]
@@ -542,18 +597,22 @@
       {
         "key": "volume",
         "name": "Volume",
+        "short_name": "VOL",
         "type": "float",
         "min": 0,
-        "max": 1,
-        "step": 0.01
+        "max": 10,
+        "step": 0.1,
+        "display_format": "%.1f"
       },
       {
         "key": "drift",
         "name": "Drift",
+        "short_name": "DRIFT",
         "type": "float",
         "min": 0,
-        "max": 1,
-        "step": 0.01
+        "max": 10,
+        "step": 0.1,
+        "display_format": "%.1f"
       }
     ]
   }

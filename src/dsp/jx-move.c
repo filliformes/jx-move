@@ -129,11 +129,11 @@ static const char *RANGE_NAMES[3] = {"16'", "8'", "4'"};
 static const char *WV1_NAMES[3]   = {"Pulse", "Square", "Saw"};
 static const char *WV2_NAMES[4]   = {"Pulse", "Square", "Saw", "Noise"};
 static const char *XM_NAMES[3]    = {"Off", "Sync", "Metal"};
-static const char *LFOW_NAMES[3]  = {"Triangle", "Square", "Random"};
-static const char *VCA_NAMES[2]   = {"Env", "Gate"};
-static const char *POL_NAMES[2]   = {"Normal", "Invert"};
+static const char *LFOW_NAMES[3]  = {"Tri", "Square", "Random"};
+static const char *VCA_NAMES[2]   = {"ENV", "Gate"};
+static const char *POL_NAMES[2]   = {"Pos", "Neg"};
 static const char *CHO_NAMES[3]   = {"Off", "I", "II"};
-static const char *POLY_NAMES[3]  = {"6 Voice", "Unison", "Mono"};
+static const char *POLY_NAMES[3]  = {"Poly", "Unison", "Mono"};
 static const char *OCT_NAMES[5]   = {"-2", "-1", "0", "+1", "+2"};
 
 /* range foot -> octave multiply: 16'=-1 oct, 8'=0, 4'=+1 */
@@ -985,7 +985,11 @@ static void apply_preset(synth_t *s, int idx) {
 }
 
 static int parse_preset(const char *val) {
-    for (int i = 0; i < PRESET_COUNT; i++) if (strcmp(val, PRESETS[i].name) == 0) return i;
+    for (int i = 0; i < PRESET_COUNT; i++) {
+        if (strcmp(val, PRESETS[i].name) == 0) return i;                   /* "Init"    */
+        if (strlen(val) > 3 && val[2] == ' ' && strcmp(val + 3, PRESETS[i].name) == 0)
+            return i;                                                       /* "01 Init" */
+    }
     int idx = atoi(val);
     return (idx >= 0 && idx < PRESET_COUNT) ? idx : 0;
 }
@@ -996,59 +1000,81 @@ static int parse_preset(const char *val) {
 
 static const char *CHAIN_PARAMS =
 "["
- "{\"key\":\"cutoff\",\"name\":\"Cutoff\",\"type\":\"float\",\"min\":0,\"max\":1,\"step\":0.01},"
- "{\"key\":\"resonance\",\"name\":\"Resonance\",\"type\":\"float\",\"min\":0,\"max\":1,\"step\":0.01},"
- "{\"key\":\"env_mod\",\"name\":\"Env Mod\",\"type\":\"float\",\"min\":0,\"max\":1,\"step\":0.01},"
- "{\"key\":\"src_mix\",\"name\":\"Source Mix\",\"type\":\"float\",\"min\":0,\"max\":1,\"step\":0.01},"
- "{\"key\":\"lfo_rate\",\"name\":\"LFO Rate\",\"type\":\"float\",\"min\":0,\"max\":1,\"step\":0.01},"
- "{\"key\":\"attack\",\"name\":\"Attack\",\"type\":\"float\",\"min\":0,\"max\":1,\"step\":0.01},"
- "{\"key\":\"decay\",\"name\":\"Decay\",\"type\":\"float\",\"min\":0,\"max\":1,\"step\":0.01},"
- "{\"key\":\"sustain\",\"name\":\"Sustain\",\"type\":\"float\",\"min\":0,\"max\":1,\"step\":0.01},"
- "{\"key\":\"release\",\"name\":\"Release\",\"type\":\"float\",\"min\":0,\"max\":1,\"step\":0.01},"
- "{\"key\":\"chorus\",\"name\":\"Chorus\",\"type\":\"enum\",\"options\":[\"Off\",\"I\",\"II\"]},"
- "{\"key\":\"range1\",\"name\":\"Range 1\",\"type\":\"enum\",\"options\":[\"16'\",\"8'\",\"4'\"]},"
- "{\"key\":\"wave1\",\"name\":\"Wave 1\",\"type\":\"enum\",\"options\":[\"Pulse\",\"Square\",\"Saw\"]},"
- "{\"key\":\"range2\",\"name\":\"Range 2\",\"type\":\"enum\",\"options\":[\"16'\",\"8'\",\"4'\"]},"
- "{\"key\":\"wave2\",\"name\":\"Wave 2\",\"type\":\"enum\",\"options\":[\"Pulse\",\"Square\",\"Saw\",\"Noise\"]},"
- "{\"key\":\"xmod\",\"name\":\"Cross Mod\",\"type\":\"enum\",\"options\":[\"Off\",\"Sync\",\"Metal\"]},"
- "{\"key\":\"tune2\",\"name\":\"DCO2 Tune\",\"type\":\"int\",\"min\":-12,\"max\":12,\"step\":1,\"unit\":\"st\"},"
- "{\"key\":\"fine2\",\"name\":\"DCO2 Fine\",\"type\":\"int\",\"min\":-50,\"max\":50,\"step\":1,\"unit\":\"ct\"},"
- "{\"key\":\"lfo_pitch\",\"name\":\"LFO>Pitch\",\"type\":\"float\",\"min\":0,\"max\":1,\"step\":0.01},"
- "{\"key\":\"env_pitch\",\"name\":\"Env>Pitch\",\"type\":\"float\",\"min\":0,\"max\":1,\"step\":0.01},"
- "{\"key\":\"pitch_pol\",\"name\":\"Pitch Pol\",\"type\":\"enum\",\"options\":[\"Normal\",\"Invert\"]},"
- "{\"key\":\"fm_lfo1\",\"name\":\"FM LFO 1\",\"type\":\"enum\",\"options\":[\"Off\",\"On\"]},"
- "{\"key\":\"fm_env1\",\"name\":\"FM Env 1\",\"type\":\"enum\",\"options\":[\"Off\",\"On\"]},"
- "{\"key\":\"fm_lfo2\",\"name\":\"FM LFO 2\",\"type\":\"enum\",\"options\":[\"Off\",\"On\"]},"
- "{\"key\":\"fm_env2\",\"name\":\"FM Env 2\",\"type\":\"enum\",\"options\":[\"Off\",\"On\"]},"
- "{\"key\":\"octave\",\"name\":\"Octave\",\"type\":\"enum\",\"options\":[\"-2\",\"-1\",\"0\",\"+1\",\"+2\"]},"
- "{\"key\":\"hpf\",\"name\":\"HPF\",\"type\":\"float\",\"min\":0,\"max\":1,\"step\":0.01},"
- "{\"key\":\"lfo_mod\",\"name\":\"LFO Mod\",\"type\":\"float\",\"min\":0,\"max\":1,\"step\":0.01},"
- "{\"key\":\"key_follow\",\"name\":\"Pitch Follow\",\"type\":\"float\",\"min\":0,\"max\":1,\"step\":0.01},"
- "{\"key\":\"env_pol\",\"name\":\"Env Pol\",\"type\":\"enum\",\"options\":[\"Normal\",\"Invert\"]},"
- "{\"key\":\"vca_mode\",\"name\":\"VCA Mode\",\"type\":\"enum\",\"options\":[\"Env\",\"Gate\"]},"
- "{\"key\":\"lfo_wave\",\"name\":\"LFO Wave\",\"type\":\"enum\",\"options\":[\"Triangle\",\"Square\",\"Random\"]},"
- "{\"key\":\"lfo_delay\",\"name\":\"LFO Delay\",\"type\":\"float\",\"min\":0,\"max\":1,\"step\":0.01},"
- "{\"key\":\"vca_level\",\"name\":\"VCA Level\",\"type\":\"float\",\"min\":0,\"max\":1,\"step\":0.01},"
- "{\"key\":\"preset\",\"name\":\"Preset\",\"type\":\"enum\",\"options\":[\"Init\",\"JX Strings\",\"Silk Pad\",\"Glass Pad\",\"Warm Choir\",\"Slow Sweep\",\"Space Drift\",\"Poly Brass\",\"Soft Horns\",\"Brass Stab\",\"JX Piano\",\"Poly Clav\",\"Organ\",\"Harpsi\",\"Bell Keys\",\"Poly Bass\",\"Fat Unison\",\"Pluck Bass\",\"Sub Square\",\"Sync Bass\",\"Sync Lead\",\"Unison Lead\",\"Square Lead\",\"Metal Lead\",\"Whistle\",\"Metal Bells\",\"Clang\",\"Sync Sweep\",\"Laser\",\"Noise Wind\",\"Random Bleeps\",\"Wobble\",\"Siren\"]},"
- "{\"key\":\"rnd_patch\",\"name\":\"Rnd Patch\",\"access\":\"write\"},"
- "{\"key\":\"init\",\"name\":\"Init\",\"access\":\"write\"},"
- "{\"key\":\"master_tune\",\"name\":\"Master Tune\",\"type\":\"int\",\"min\":-50,\"max\":50,\"step\":1,\"unit\":\"ct\"},"
- "{\"key\":\"bend_range\",\"name\":\"Bend Range\",\"type\":\"int\",\"min\":0,\"max\":12,\"step\":1,\"unit\":\"st\"},"
- "{\"key\":\"poly\",\"name\":\"Polyphony\",\"type\":\"enum\",\"options\":[\"6 Voice\",\"Unison\",\"Mono\"]},"
- "{\"key\":\"volume\",\"name\":\"Volume\",\"type\":\"float\",\"min\":0,\"max\":1,\"step\":0.01},"
- "{\"key\":\"drift\",\"name\":\"Drift\",\"type\":\"float\",\"min\":0,\"max\":1,\"step\":0.01}"
+ "{\"key\":\"cutoff\",\"name\":\"Cutoff Freq\",\"short_name\":\"FREQ\",\"type\":\"float\",\"min\":0,\"max\":10,\"step\":0.1,\"display_format\":\"%.1f\"},"
+ "{\"key\":\"resonance\",\"name\":\"Resonance\",\"short_name\":\"RES\",\"type\":\"float\",\"min\":0,\"max\":10,\"step\":0.1,\"display_format\":\"%.1f\"},"
+ "{\"key\":\"env_mod\",\"name\":\"ENV Mod\",\"short_name\":\"ENV\",\"type\":\"float\",\"min\":0,\"max\":10,\"step\":0.1,\"display_format\":\"%.1f\"},"
+ "{\"key\":\"src_mix\",\"name\":\"Source Mix\",\"short_name\":\"MIX\",\"type\":\"float\",\"min\":0,\"max\":10,\"step\":0.1,\"display_format\":\"%.1f\"},"
+ "{\"key\":\"lfo_rate\",\"name\":\"LFO Rate\",\"short_name\":\"RATE\",\"type\":\"float\",\"min\":0,\"max\":10,\"step\":0.1,\"display_format\":\"%.1f\"},"
+ "{\"key\":\"attack\",\"name\":\"Attack\",\"short_name\":\"A\",\"type\":\"float\",\"min\":0,\"max\":10,\"step\":0.1,\"display_format\":\"%.1f\"},"
+ "{\"key\":\"decay\",\"name\":\"Decay\",\"short_name\":\"D\",\"type\":\"float\",\"min\":0,\"max\":10,\"step\":0.1,\"display_format\":\"%.1f\"},"
+ "{\"key\":\"sustain\",\"name\":\"Sustain\",\"short_name\":\"S\",\"type\":\"float\",\"min\":0,\"max\":10,\"step\":0.1,\"display_format\":\"%.1f\"},"
+ "{\"key\":\"release\",\"name\":\"Release\",\"short_name\":\"R\",\"type\":\"float\",\"min\":0,\"max\":10,\"step\":0.1,\"display_format\":\"%.1f\"},"
+ "{\"key\":\"chorus\",\"name\":\"Chorus\",\"short_name\":\"CHOR\",\"type\":\"enum\",\"options\":[\"Off\",\"I\",\"II\"]},"
+ "{\"key\":\"range1\",\"name\":\"DCO-1 Range\",\"short_name\":\"RNG1\",\"type\":\"enum\",\"options\":[\"16'\",\"8'\",\"4'\"]},"
+ "{\"key\":\"wave1\",\"name\":\"DCO-1 Waveform\",\"short_name\":\"WAV1\",\"type\":\"enum\",\"options\":[\"Pulse\",\"Square\",\"Saw\"]},"
+ "{\"key\":\"range2\",\"name\":\"DCO-2 Range\",\"short_name\":\"RNG2\",\"type\":\"enum\",\"options\":[\"16'\",\"8'\",\"4'\"]},"
+ "{\"key\":\"wave2\",\"name\":\"DCO-2 Waveform\",\"short_name\":\"WAV2\",\"type\":\"enum\",\"options\":[\"Pulse\",\"Square\",\"Saw\",\"Noise\"]},"
+ "{\"key\":\"xmod\",\"name\":\"Cross Mod\",\"short_name\":\"XMOD\",\"type\":\"enum\",\"options\":[\"Off\",\"Sync\",\"Metal\"]},"
+ "{\"key\":\"tune2\",\"name\":\"DCO-2 Tune\",\"short_name\":\"TUNE\",\"type\":\"int\",\"min\":-12,\"max\":12,\"step\":1,\"unit\":\"st\"},"
+ "{\"key\":\"fine2\",\"name\":\"DCO-2 Fine Tune\",\"short_name\":\"FINE\",\"type\":\"int\",\"min\":-50,\"max\":50,\"step\":1,\"unit\":\"ct\"},"
+ "{\"key\":\"lfo_pitch\",\"name\":\"LFO Depth\",\"short_name\":\"LFO\",\"type\":\"float\",\"min\":0,\"max\":10,\"step\":0.1,\"display_format\":\"%.1f\"},"
+ "{\"key\":\"env_pitch\",\"name\":\"ENV Depth\",\"short_name\":\"ENV\",\"type\":\"float\",\"min\":0,\"max\":10,\"step\":0.1,\"display_format\":\"%.1f\"},"
+ "{\"key\":\"pitch_pol\",\"name\":\"ENV Polarity\",\"short_name\":\"POL\",\"type\":\"enum\",\"options\":[\"Pos\",\"Neg\"]},"
+ "{\"key\":\"fm_lfo1\",\"name\":\"DCO-1 LFO\",\"short_name\":\"LFO1\",\"type\":\"enum\",\"options\":[\"Off\",\"On\"]},"
+ "{\"key\":\"fm_env1\",\"name\":\"DCO-1 ENV\",\"short_name\":\"ENV1\",\"type\":\"enum\",\"options\":[\"Off\",\"On\"]},"
+ "{\"key\":\"fm_lfo2\",\"name\":\"DCO-2 LFO\",\"short_name\":\"LFO2\",\"type\":\"enum\",\"options\":[\"Off\",\"On\"]},"
+ "{\"key\":\"fm_env2\",\"name\":\"DCO-2 ENV\",\"short_name\":\"ENV2\",\"type\":\"enum\",\"options\":[\"Off\",\"On\"]},"
+ "{\"key\":\"octave\",\"name\":\"Octave\",\"short_name\":\"OCT\",\"type\":\"enum\",\"options\":[\"-2\",\"-1\",\"0\",\"+1\",\"+2\"]},"
+ "{\"key\":\"hpf\",\"name\":\"HPF\",\"short_name\":\"HPF\",\"type\":\"float\",\"min\":0,\"max\":10,\"step\":0.1,\"display_format\":\"%.1f\"},"
+ "{\"key\":\"lfo_mod\",\"name\":\"LFO Mod\",\"short_name\":\"LFO\",\"type\":\"float\",\"min\":0,\"max\":10,\"step\":0.1,\"display_format\":\"%.1f\"},"
+ "{\"key\":\"key_follow\",\"name\":\"Pitch Follow\",\"short_name\":\"PFOL\",\"type\":\"float\",\"min\":0,\"max\":10,\"step\":0.1,\"display_format\":\"%.1f\"},"
+ "{\"key\":\"env_pol\",\"name\":\"ENV Polarity\",\"short_name\":\"POL\",\"type\":\"enum\",\"options\":[\"Pos\",\"Neg\"]},"
+ "{\"key\":\"vca_mode\",\"name\":\"VCA Mode\",\"short_name\":\"MODE\",\"type\":\"enum\",\"options\":[\"ENV\",\"Gate\"]},"
+ "{\"key\":\"lfo_wave\",\"name\":\"LFO Waveform\",\"short_name\":\"WAVE\",\"type\":\"enum\",\"options\":[\"Tri\",\"Square\",\"Random\"]},"
+ "{\"key\":\"lfo_delay\",\"name\":\"LFO Delay Time\",\"short_name\":\"DELAY\",\"type\":\"float\",\"min\":0,\"max\":10,\"step\":0.1,\"display_format\":\"%.1f\"},"
+ "{\"key\":\"vca_level\",\"name\":\"VCA Level\",\"short_name\":\"LEVEL\",\"type\":\"float\",\"min\":0,\"max\":10,\"step\":0.1,\"display_format\":\"%.1f\"},"
+ "{\"key\":\"preset\",\"name\":\"Patch\",\"short_name\":\"PATCH\",\"type\":\"enum\",\"options\":[\"01 Init\",\"02 JX Strings\",\"03 Silk Pad\",\"04 Glass Pad\",\"05 Warm Choir\",\"06 Slow Sweep\",\"07 Space Drift\",\"08 Poly Brass\",\"09 Soft Horns\",\"10 Brass Stab\",\"11 JX Piano\",\"12 Poly Clav\",\"13 Organ\",\"14 Harpsi\",\"15 Bell Keys\",\"16 Poly Bass\",\"17 Fat Unison\",\"18 Pluck Bass\",\"19 Sub Square\",\"20 Sync Bass\",\"21 Sync Lead\",\"22 Unison Lead\",\"23 Square Lead\",\"24 Metal Lead\",\"25 Whistle\",\"26 Metal Bells\",\"27 Clang\",\"28 Sync Sweep\",\"29 Laser\",\"30 Noise Wind\",\"31 Random Bleeps\",\"32 Wobble\",\"33 Siren\"]},"
+ "{\"key\":\"rnd_patch\",\"name\":\"Random\",\"short_name\":\"RND\",\"access\":\"write\"},"
+ "{\"key\":\"init\",\"name\":\"Init\",\"short_name\":\"INIT\",\"access\":\"write\"},"
+ "{\"key\":\"master_tune\",\"name\":\"Master Tune\",\"short_name\":\"MTUNE\",\"type\":\"int\",\"min\":-50,\"max\":50,\"step\":1,\"unit\":\"ct\"},"
+ "{\"key\":\"bend_range\",\"name\":\"Bend Range\",\"short_name\":\"BEND\",\"type\":\"int\",\"min\":0,\"max\":12,\"step\":1,\"unit\":\"st\"},"
+ "{\"key\":\"poly\",\"name\":\"Key Assign\",\"short_name\":\"ASSGN\",\"type\":\"enum\",\"options\":[\"Poly\",\"Unison\",\"Mono\"]},"
+ "{\"key\":\"volume\",\"name\":\"Volume\",\"short_name\":\"VOL\",\"type\":\"float\",\"min\":0,\"max\":10,\"step\":0.1,\"display_format\":\"%.1f\"},"
+ "{\"key\":\"drift\",\"name\":\"Drift\",\"short_name\":\"DRIFT\",\"type\":\"float\",\"min\":0,\"max\":10,\"step\":0.1,\"display_format\":\"%.1f\"}"
 "]";
 
 /* Root = 8 performance knobs + navigation to the pages (the jog-wheel menu);
  * each page = its 8 knobs, also listed as its menu params. Mirrored in module.json. */
 static const char *UI_HIERARCHY =
  "{\"modes\":null,\"levels\":{"
- "\"root\":{\"name\":\"JX-move\",\"knobs\":[\"cutoff\",\"resonance\",\"env_mod\",\"src_mix\",\"lfo_rate\",\"attack\",\"release\",\"chorus\"],\"params\":[{\"level\":\"osc\",\"label\":\"Oscillators\"},{\"level\":\"pitch\",\"label\":\"Pitch Mod\"},{\"level\":\"filter\",\"label\":\"Filter\"},{\"level\":\"envlfo\",\"label\":\"Env / LFO\"},{\"level\":\"patch\",\"label\":\"Patch\"}]},"
- "\"osc\":{\"name\":\"Oscillators\",\"knobs\":[\"range1\",\"wave1\",\"range2\",\"wave2\",\"xmod\",\"tune2\",\"fine2\",\"src_mix\"],\"params\":[\"range1\",\"wave1\",\"range2\",\"wave2\",\"xmod\",\"tune2\",\"fine2\",\"src_mix\"]},"
- "\"pitch\":{\"name\":\"Pitch Mod\",\"knobs\":[\"lfo_pitch\",\"env_pitch\",\"pitch_pol\",\"fm_lfo1\",\"fm_env1\",\"fm_lfo2\",\"fm_env2\",\"octave\"],\"params\":[\"lfo_pitch\",\"env_pitch\",\"pitch_pol\",\"fm_lfo1\",\"fm_env1\",\"fm_lfo2\",\"fm_env2\",\"octave\"]},"
- "\"filter\":{\"name\":\"Filter\",\"knobs\":[\"hpf\",\"cutoff\",\"resonance\",\"lfo_mod\",\"env_mod\",\"key_follow\",\"env_pol\",\"vca_mode\"],\"params\":[\"hpf\",\"cutoff\",\"resonance\",\"lfo_mod\",\"env_mod\",\"key_follow\",\"env_pol\",\"vca_mode\"]},"
- "\"envlfo\":{\"name\":\"Env / LFO\",\"knobs\":[\"attack\",\"decay\",\"sustain\",\"release\",\"lfo_wave\",\"lfo_rate\",\"lfo_delay\",\"vca_level\"],\"params\":[\"attack\",\"decay\",\"sustain\",\"release\",\"lfo_wave\",\"lfo_rate\",\"lfo_delay\",\"vca_level\"]},"
+ "\"root\":{\"name\":\"JX-move\",\"knobs\":[\"cutoff\",\"resonance\",\"env_mod\",\"src_mix\",\"lfo_rate\",\"attack\",\"release\",\"chorus\"],\"params\":[{\"level\":\"osc\",\"label\":\"DCO-1 / DCO-2\"},{\"level\":\"pitch\",\"label\":\"Freq Mod\"},{\"level\":\"filter\",\"label\":\"VCF / VCA\"},{\"level\":\"envlfo\",\"label\":\"ENV / LFO\"},{\"level\":\"patch\",\"label\":\"Patch\"}]},"
+ "\"osc\":{\"name\":\"DCO-1 / DCO-2\",\"knobs\":[\"range1\",\"wave1\",\"range2\",\"wave2\",\"xmod\",\"tune2\",\"fine2\",\"src_mix\"],\"params\":[\"range1\",\"wave1\",\"range2\",\"wave2\",\"xmod\",\"tune2\",\"fine2\",\"src_mix\"]},"
+ "\"pitch\":{\"name\":\"Freq Mod\",\"knobs\":[\"lfo_pitch\",\"env_pitch\",\"pitch_pol\",\"fm_lfo1\",\"fm_env1\",\"fm_lfo2\",\"fm_env2\",\"octave\"],\"params\":[\"lfo_pitch\",\"env_pitch\",\"pitch_pol\",\"fm_lfo1\",\"fm_env1\",\"fm_lfo2\",\"fm_env2\",\"octave\"]},"
+ "\"filter\":{\"name\":\"VCF / VCA\",\"knobs\":[\"hpf\",\"cutoff\",\"resonance\",\"lfo_mod\",\"env_mod\",\"key_follow\",\"env_pol\",\"vca_mode\"],\"params\":[\"hpf\",\"cutoff\",\"resonance\",\"lfo_mod\",\"env_mod\",\"key_follow\",\"env_pol\",\"vca_mode\"]},"
+ "\"envlfo\":{\"name\":\"ENV / LFO\",\"knobs\":[\"attack\",\"decay\",\"sustain\",\"release\",\"lfo_wave\",\"lfo_rate\",\"lfo_delay\",\"vca_level\"],\"params\":[\"attack\",\"decay\",\"sustain\",\"release\",\"lfo_wave\",\"lfo_rate\",\"lfo_delay\",\"vca_level\"]},"
  "\"patch\":{\"name\":\"Patch\",\"knobs\":[\"preset\",\"rnd_patch\",\"init\",\"master_tune\",\"bend_range\",\"poly\",\"volume\",\"drift\"],\"params\":[\"preset\",\"rnd_patch\",\"init\",\"master_tune\",\"bend_range\",\"poly\",\"volume\",\"drift\"]}}}";
+
+/* Panel scale: continuous knobs are shown and exchanged 0..10, like the PG-200's
+ * printed scales; inside the engine they stay 0..1. (Test builds can pass
+ * -DPANEL_SCALE=1.0f to keep driving the engine in 0..1.) */
+#ifndef PANEL_SCALE
+#define PANEL_SCALE 10.0f
+#endif
+static const char *PANEL_KEYS[] = {"cutoff","resonance","env_mod","src_mix","lfo_rate","attack","decay","sustain","release","lfo_pitch","env_pitch","hpf","lfo_mod","key_follow","lfo_delay","vca_level","volume","drift"};
+static int is_panel_key(const char *k) {
+    for (unsigned i = 0; i < sizeof PANEL_KEYS / sizeof PANEL_KEYS[0]; i++)
+        if (strcmp(k, PANEL_KEYS[i]) == 0) return 1;
+    return 0;
+}
+
+/* Switch positions renamed to the panel's words; older saved sets still load. */
+static const char *legacy_alias(const char *val) {
+    static const char *map[][2] = {{"Normal","Pos"},{"Invert","Neg"},{"Env","ENV"},
+                                   {"Triangle","Tri"},{"6 Voice","Poly"}};
+    for (unsigned i = 0; i < sizeof map / sizeof map[0]; i++)
+        if (strcmp(val, map[i][0]) == 0) return map[i][1];
+    return val;
+}
 
 /* state keys for save/restore (exclude triggers) */
 static const char *STATE_KEYS[] = {
@@ -1083,15 +1109,26 @@ static void set_param(void *instance, const char *key, const char *val) {
     if (strcmp(key, "rnd_patch") == 0) { do_rnd_patch(s); return; }
     if (strcmp(key, "init") == 0)      { set_defaults(s); return; }
 
-    /* state restore */
+    /* state restore. States saved before the panel scale have no "panel" tag and
+     * hold 0..1 values: lift those to 0..10 so old sets sound the same. */
     if (strcmp(key, "state") == 0) {
-        char v[64];
-        for (int i = 0; i < NUM_STATE_KEYS; i++)
-            if (st_get(val, STATE_KEYS[i], v, sizeof v)) set_param(s, STATE_KEYS[i], v);
+        char v[64], v2[64];
+        int legacy = !st_get(val, "panel", v, sizeof v);
+        for (int i = 0; i < NUM_STATE_KEYS; i++) {
+            if (!st_get(val, STATE_KEYS[i], v, sizeof v)) continue;
+            if (legacy && is_panel_key(STATE_KEYS[i])) {
+                snprintf(v2, sizeof v2, "%.6f", atof(v) * PANEL_SCALE);
+                set_param(s, STATE_KEYS[i], v2);
+            } else {
+                set_param(s, STATE_KEYS[i], v);
+            }
+        }
         return;
     }
 
+    val = legacy_alias(val);
     float f = atof(val);
+    if (is_panel_key(key)) f /= PANEL_SCALE;
     /* enums (name or index) */
     if      (strcmp(key,"range1")==0)   s->range1 = parse_enum(val, RANGE_NAMES, 3);
     else if (strcmp(key,"wave1")==0)    s->wave1  = parse_enum(val, WV1_NAMES, 3);
@@ -1146,7 +1183,7 @@ static int serve_str(char *buf, int buf_len, const char *str) {
 
 /* Root knob popup (legacy knob_N_name / knob_N_value path), same order as
  * root.knobs in UI_HIERARCHY. */
-static const char *ROOT_KNOB_NAMES[8] = {"Cutoff","Resonance","Env Mod","Source Mix",
+static const char *ROOT_KNOB_NAMES[8] = {"Cutoff Freq","Resonance","ENV Mod","Source Mix",
                                          "LFO Rate","Attack","Release","Chorus"};
 
 static int get_param(void *instance, const char *key, char *buf, int buf_len) {
@@ -1160,7 +1197,7 @@ static int get_param(void *instance, const char *key, char *buf, int buf_len) {
         if (idx == 7) return snprintf(buf, buf_len, "%s", CHO_NAMES[s->chorus]);
         const float *vals[7] = {&s->cutoff, &s->resonance, &s->env_mod, &s->src_mix,
                                 &s->lfo_rate, &s->attack, &s->release};
-        return snprintf(buf, buf_len, "%d%%", (int)lrintf(*vals[idx] * 100.0f));
+        return snprintf(buf, buf_len, "%.1f", *vals[idx] * PANEL_SCALE);
     }
 
     if (strcmp(key, "chain_params") == 0) return serve_str(buf, buf_len, CHAIN_PARAMS);
@@ -1169,12 +1206,12 @@ static int get_param(void *instance, const char *key, char *buf, int buf_len) {
 
     /* state save */
     if (strcmp(key, "state") == 0) {
-        int n = snprintf(buf, buf_len, "{");
+        int n = snprintf(buf, buf_len, "{\"panel\":\"10\"");   /* format tag: 0..10 panel scale */
         for (int i = 0; i < NUM_STATE_KEYS; i++) {
             char v[64];
             int vl = get_param(s, STATE_KEYS[i], v, sizeof v);
             if (vl < 0) continue;
-            n += snprintf(buf + n, buf_len - n, "%s\"%s\":\"%s\"", i ? "," : "", STATE_KEYS[i], v);
+            n += snprintf(buf + n, buf_len - n, ",\"%s\":\"%s\"", STATE_KEYS[i], v);
             if (n >= buf_len) return -1;
         }
         n += snprintf(buf + n, buf_len - n, "}");
@@ -1202,27 +1239,27 @@ static int get_param(void *instance, const char *key, char *buf, int buf_len) {
     /* floats/ints -> raw */
     if (strcmp(key,"tune2")==0)      return snprintf(buf,buf_len,"%d",(int)lrintf(s->tune2));
     if (strcmp(key,"fine2")==0)      return snprintf(buf,buf_len,"%d",(int)lrintf(s->fine2));
-    if (strcmp(key,"src_mix")==0)    return snprintf(buf,buf_len,"%.4f",s->src_mix);
-    if (strcmp(key,"lfo_pitch")==0)  return snprintf(buf,buf_len,"%.4f",s->lfo_pitch);
-    if (strcmp(key,"env_pitch")==0)  return snprintf(buf,buf_len,"%.4f",s->env_pitch);
-    if (strcmp(key,"hpf")==0)        return snprintf(buf,buf_len,"%.4f",s->hpf);
-    if (strcmp(key,"cutoff")==0)     return snprintf(buf,buf_len,"%.4f",s->cutoff);
-    if (strcmp(key,"resonance")==0)  return snprintf(buf,buf_len,"%.4f",s->resonance);
-    if (strcmp(key,"lfo_mod")==0)    return snprintf(buf,buf_len,"%.4f",s->lfo_mod);
-    if (strcmp(key,"env_mod")==0)    return snprintf(buf,buf_len,"%.4f",s->env_mod);
-    if (strcmp(key,"key_follow")==0) return snprintf(buf,buf_len,"%.4f",s->key_follow);
-    if (strcmp(key,"attack")==0)     return snprintf(buf,buf_len,"%.4f",s->attack);
-    if (strcmp(key,"decay")==0)      return snprintf(buf,buf_len,"%.4f",s->decay);
-    if (strcmp(key,"sustain")==0)    return snprintf(buf,buf_len,"%.4f",s->sustain);
-    if (strcmp(key,"release")==0)    return snprintf(buf,buf_len,"%.4f",s->release);
-    if (strcmp(key,"lfo_rate")==0)   return snprintf(buf,buf_len,"%.4f",s->lfo_rate);
-    if (strcmp(key,"lfo_delay")==0)  return snprintf(buf,buf_len,"%.4f",s->lfo_delay);
-    if (strcmp(key,"vca_level")==0)  return snprintf(buf,buf_len,"%.4f",s->vca_level);
+    if (strcmp(key,"src_mix")==0)    return snprintf(buf,buf_len,"%.4f",s->src_mix * PANEL_SCALE);
+    if (strcmp(key,"lfo_pitch")==0)  return snprintf(buf,buf_len,"%.4f",s->lfo_pitch * PANEL_SCALE);
+    if (strcmp(key,"env_pitch")==0)  return snprintf(buf,buf_len,"%.4f",s->env_pitch * PANEL_SCALE);
+    if (strcmp(key,"hpf")==0)        return snprintf(buf,buf_len,"%.4f",s->hpf * PANEL_SCALE);
+    if (strcmp(key,"cutoff")==0)     return snprintf(buf,buf_len,"%.4f",s->cutoff * PANEL_SCALE);
+    if (strcmp(key,"resonance")==0)  return snprintf(buf,buf_len,"%.4f",s->resonance * PANEL_SCALE);
+    if (strcmp(key,"lfo_mod")==0)    return snprintf(buf,buf_len,"%.4f",s->lfo_mod * PANEL_SCALE);
+    if (strcmp(key,"env_mod")==0)    return snprintf(buf,buf_len,"%.4f",s->env_mod * PANEL_SCALE);
+    if (strcmp(key,"key_follow")==0) return snprintf(buf,buf_len,"%.4f",s->key_follow * PANEL_SCALE);
+    if (strcmp(key,"attack")==0)     return snprintf(buf,buf_len,"%.4f",s->attack * PANEL_SCALE);
+    if (strcmp(key,"decay")==0)      return snprintf(buf,buf_len,"%.4f",s->decay * PANEL_SCALE);
+    if (strcmp(key,"sustain")==0)    return snprintf(buf,buf_len,"%.4f",s->sustain * PANEL_SCALE);
+    if (strcmp(key,"release")==0)    return snprintf(buf,buf_len,"%.4f",s->release * PANEL_SCALE);
+    if (strcmp(key,"lfo_rate")==0)   return snprintf(buf,buf_len,"%.4f",s->lfo_rate * PANEL_SCALE);
+    if (strcmp(key,"lfo_delay")==0)  return snprintf(buf,buf_len,"%.4f",s->lfo_delay * PANEL_SCALE);
+    if (strcmp(key,"vca_level")==0)  return snprintf(buf,buf_len,"%.4f",s->vca_level * PANEL_SCALE);
     if (strcmp(key,"master_tune")==0)return snprintf(buf,buf_len,"%d",(int)lrintf(s->master_tune));
     if (strcmp(key,"bend_range")==0) return snprintf(buf,buf_len,"%d",s->bend_range);
-    if (strcmp(key,"volume")==0)     return snprintf(buf,buf_len,"%.4f",s->volume);
-    if (strcmp(key,"drift")==0)      return snprintf(buf,buf_len,"%.4f",s->drift);
-    if (strcmp(key,"preset")==0)     return serve_str(buf,buf_len,PRESETS[s->preset].name);
+    if (strcmp(key,"volume")==0)     return snprintf(buf,buf_len,"%.4f",s->volume * PANEL_SCALE);
+    if (strcmp(key,"drift")==0)      return snprintf(buf,buf_len,"%.4f",s->drift * PANEL_SCALE);
+    if (strcmp(key,"preset")==0)     return snprintf(buf,buf_len,"%02d %s",s->preset + 1,PRESETS[s->preset].name);
 
     /* CRITICAL: unknown keys -> -1 (returning 0 breaks Master FX editing) */
     return -1;

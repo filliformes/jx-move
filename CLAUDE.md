@@ -36,13 +36,23 @@ Full reverse-engineering notes and the agreed page/knob map: **`design-spec.md`*
 - `.github/workflows/release.yml` — CI on `v*` tags.
 
 ## Pages (jog-wheel browse; authoritative copy is C `get_param("ui_hierarchy")`)
-- **root**: cutoff, resonance, env_mod, src_mix, lfo_rate, attack, release, chorus
-- **osc**: range1, wave1, range2, wave2, xmod, tune2, fine2, src_mix
-- **pitch**: lfo_pitch, env_pitch, pitch_pol, fm_lfo1, fm_env1, fm_lfo2, fm_env2, octave
-- **filter**: hpf, cutoff, resonance, lfo_mod, env_mod, key_follow, env_pol, vca_mode
-- **envlfo**: attack, decay, sustain, release, lfo_wave, lfo_rate, lfo_delay, vca_level
-- **patch**: preset, rnd_patch, init, master_tune, bend_range, poly, volume, drift
+- **root** ("Main"): cutoff, resonance, env_mod, src_mix, lfo_rate, attack, release, chorus
+- **osc** "DCO-1 / DCO-2": range1, wave1, range2, wave2, xmod, tune2, fine2, src_mix
+- **pitch** "Freq Mod": lfo_pitch, env_pitch, pitch_pol, fm_lfo1, fm_env1, fm_lfo2, fm_env2, octave
+- **filter** "VCF / VCA": hpf, cutoff, resonance, lfo_mod, env_mod, key_follow, env_pol, vca_mode
+- **envlfo** "ENV / LFO": attack, decay, sustain, release, lfo_wave, lfo_rate, lfo_delay, vca_level
+- **patch** "Patch" (last — the user wants it there): preset, rnd_patch, init, master_tune, bend_range, poly, volume, drift
 
+**Vintage-panel face (user requirement: must feel like the hardware, not a plugin).** PG-200
+names (`name`) + terse panel labels (`short_name`, ≤5 chars) per param; continuous knobs are
+exchanged **0–10** at the API boundary (`PANEL_SCALE`, `is_panel_key`; `min 0 max 10 step 0.1
+display_format "%.1f"`) while the engine stays 0–1. State carries `"panel":"10"`; untagged
+(legacy) states are lifted ×10 on load. Switch positions in panel words (ENV/Gate, Pos/Neg,
+Tri/Square/Random, Poly/Unison/Mono); `legacy_alias()` still accepts the old names. Patches
+show numbered ("01 Init"); `parse_preset` accepts numbered or bare names. Test harnesses drive
+the engine in 0–1 with `-DPANEL_SCALE=1.0f`; `ui.c`/`face.c` test the real 0–10 wire.
+The C CHAIN_PARAMS / UI_HIERARCHY / module.json are generated together (scratchpad `panel.py`
+pattern) — keep them identical.
 Hierarchy shape (Aphex pattern): `"modes":null`; root = 8 perf knobs + `params` of
 `{"level","label"}` navigation entries (Patch, Oscillators, Pitch Mod, Filter, Env / LFO); each
 page = `knobs` + the same keys as `params` (the jog-wheel menu list). Root `knob_N_name/value`
