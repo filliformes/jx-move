@@ -99,7 +99,9 @@ When changing a page's knobs, update BOTH the C `get_param("ui_hierarchy")` stri
 3. **VCF** — replace the ladder stand-in with a clean-room IR3109 OTA 4-pole model.
 4. **Chorus** — replace the modulated-delay stand-in with BBD companding/voicing.
 5. ~~Presets~~ — DONE: 97 patches in `PRESETS[]`: 01–32 = ROM banks A1–B16 (front-panel names,
-   RECONSTRUCTED — replace with a tape dump of A/B copied into C/D via Edit Write), 33–64 = the
+   RECONSTRUCTED; bank A voiced against the audio of Roland's own A-section demo video —
+   detune ~14 c measured on String I, decay rates and brightness matched per preset; scratchpad
+   `yt/feat.py`, `bright.py`, `decay.py`, `detune.py`, `render.c`; replace with a tape dump if one appears), 33–64 = the
    JX-3P factory bank C1–D16,
    decoded from Roland's factory data cassette (checksum-verified; user OK'd publishing),
    then the `/* ── JX-move originals ── */` marker and 33 originals (Init is 65; `set_defaults`
