@@ -42,6 +42,12 @@
 
 #define LOG2_1000     9.965784f     /* octaves spanned by the 0..1 cutoff law */
 
+/* Panel knobs are smoothed with a 10 ms one-pole so turning them never zippers.
+ * Knob values are re-applied to pitch and cutoff every KNOB_TICK samples, on top
+ * of the envelope / LFO / bender values the 10 ms CPU loop holds. */
+#define SM_COEF       0.0022650f    /* 1 - exp(-1 / (0.010 * 44100)) */
+#define KNOB_TICK     32            /* 0.73 ms */
+
 /* JX "pulse": the DCO integrator over-biased to a fixed (maximum) charge current,
  * so its ramp to the rail lasts a fixed TIME rather than a fixed duty — thin at
  * low notes, fuller up high (service notes + waveform chart). The time is
@@ -160,6 +166,8 @@ typedef struct {
     int    estage;          /* 0=atk 1=dcy 2=sus 3=rel 4=done */
     float  env;
     float  lfo_delay_t;     /* elapsed since note-on, for the LFO delay fade */
+    float  lfo_h;           /* LFO (after delay fade) held from the last CPU loop */
+    float  bend_h;          /* bender + wheel vibrato held from the last CPU loop */
     float  k_f1, k_f2;      /* DCO frequencies, Hz (counter reload) */
     float  a_t;             /* VCF coefficient written to the S/H */
     float  vca_t;           /* VCA CV written to the S/H */
@@ -244,6 +252,14 @@ typedef struct {
     int   clk_timer;
 
     float hp_z;             /* the one HPF, after the voice mixer */
+
+    /* 10 ms-smoothed copies of the continuous panel knobs */
+    struct {
+        float cutoff, resonance, env_mod, lfo_mod, key_follow, hp_g;
+        float src_mix, vca_level, volume, sustain;
+        float lfo_pitch, env_pitch, tune2, fine2, master_tune;
+    } sm;
+    int   sm_ready;             /* 0 until the first block snaps sm to the knobs */
 
     /* BBD chorus: shared pre-filter, two MN3009 channels swept in anti-phase */
     float cho_buf[CHORUS_MAXDL];
@@ -652,22 +668,38 @@ static void render_block(void *instance, int16_t *out_lr, int frames) {
     const float atk = time_knob(s->attack, 4.0f);
     const float kd  = expf(-CTL_DT * 3.0f / time_knob(s->decay, 4.0f));    /* tau = T/3 */
     const float kr  = expf(-CTL_DT * 3.0f / time_knob(s->release, 8.0f));
-    const float sus = s->sustain;
     const float lfo_hz = 0.05f * powf(600.0f, s->lfo_rate);                /* 0.05 .. ~30 Hz */
     const float lfo_delay_s = time_knob(s->lfo_delay, 3.0f);
-    const float mtune = s->master_tune * 0.01f;                            /* cents -> semis */
     const float oct = (s->octave - 2) * 12.0f;
     const float drift_st = s->drift * 0.06f;                               /* ≤ ±6 cents */
-    /* audio-rate constants */
-    const float k = s->resonance * 4.2f;                                   /* self-osc above 4 */
-    const float hp_g = 1.0f - expf(-TWO_PI * 20.0f * powf(200.0f, s->hpf) / SAMPLE_RATE);
+    /* knob targets for the smoothers */
+    const float hp_g_t = 1.0f - expf(-TWO_PI * 20.0f * powf(200.0f, s->hpf) / SAMPLE_RATE);
+    if (!s->sm_ready) {                    /* first block: start AT the knobs, no glide */
+        s->sm.cutoff = s->cutoff; s->sm.resonance = s->resonance; s->sm.env_mod = s->env_mod;
+        s->sm.lfo_mod = s->lfo_mod; s->sm.key_follow = s->key_follow; s->sm.hp_g = hp_g_t;
+        s->sm.src_mix = s->src_mix; s->sm.vca_level = s->vca_level; s->sm.volume = s->volume;
+        s->sm.sustain = s->sustain; s->sm.lfo_pitch = s->lfo_pitch; s->sm.env_pitch = s->env_pitch;
+        s->sm.tune2 = s->tune2; s->sm.fine2 = s->fine2; s->sm.master_tune = s->master_tune;
+        s->sm_ready = 1;
+    }
     /* Mono can't stack, so it is lifted to sit with played chords; Unison stacks
      * six voices on one note, so it is pulled down. */
     const float mode_gain = (s->poly == POLY_MONO) ? 1.6f : (s->poly == POLY_UNISON) ? 0.85f : 1.0f;
-    const float out_gain = s->vca_level * 1.1f * mode_gain;
+    const float gain_k = 1.1f * mode_gain;
     const float cho_rate = (s->chorus == CHO_II) ? 0.5f : 0.25f;          /* Hz */
 
     for (int n = 0; n < frames; n++) {
+        /* ---- 10 ms knob smoothing ---- */
+#define SMOOTH(f, t) s->sm.f += SM_COEF * ((t) - s->sm.f)
+        SMOOTH(cutoff, s->cutoff);     SMOOTH(resonance, s->resonance); SMOOTH(env_mod, s->env_mod);
+        SMOOTH(lfo_mod, s->lfo_mod);   SMOOTH(key_follow, s->key_follow); SMOOTH(hp_g, hp_g_t);
+        SMOOTH(src_mix, s->src_mix);   SMOOTH(vca_level, s->vca_level);  SMOOTH(volume, s->volume);
+        SMOOTH(sustain, s->sustain);   SMOOTH(lfo_pitch, s->lfo_pitch);  SMOOTH(env_pitch, s->env_pitch);
+        SMOOTH(tune2, s->tune2);       SMOOTH(fine2, s->fine2);          SMOOTH(master_tune, s->master_tune);
+#undef SMOOTH
+        const float sus = s->sm.sustain;
+        const float k = s->sm.resonance * 4.2f;                            /* self-osc above 4 */
+
         /* ---- the shared LFO, refreshed by the CPU every 10 ms ---- */
         if (--s->lfo_tick <= 0) {
             s->lfo_tick = CTL_TICK;
@@ -688,8 +720,9 @@ static void render_block(void *instance, int16_t *out_lr, int frames) {
             voice_t *v = &s->v[i];
             if (!v->active) continue;
 
-            /* ---- CPU loop: envelope, LFO delay, and every CV, each 10 ms ----
+            /* ---- CPU loop: envelope, LFO and bender, each 10 ms ----
              * (per voice from its note-on, so note timing isn't quantised) */
+            int knob_now = (n & (KNOB_TICK - 1)) == 0;
             if (--v->tick_n <= 0) {
                 v->tick_n = CTL_TICK;
 
@@ -703,21 +736,27 @@ static void render_block(void *instance, int16_t *out_lr, int frames) {
                             if (v->env < 0.001f) { v->env = 0.0f; v->estage = 4; } break;
                     default: v->env = 0.0f; break;
                 }
-                float env = v->env;
-
                 v->lfo_delay_t += CTL_DT;
-                float lfo = s->lfo_val * ((lfo_delay_s > 0.001f)
-                          ? clampf(v->lfo_delay_t / lfo_delay_s, 0.0f, 1.0f) : 1.0f);
+                v->lfo_h = s->lfo_val * ((lfo_delay_s > 0.001f)
+                         ? clampf(v->lfo_delay_t / lfo_delay_s, 0.0f, 1.0f) : 1.0f);
+                v->bend_h = s->pitch_bend + s->mod_wheel * 0.5f * v->lfo_h;  /* wheel <= +-0.5 st */
+                knob_now = 1;
 
+                /* VCA CV = ADSR (or the key gate in Gate mode) */
+                v->vca_t = (s->vca_mode == VCA_GATE) ? (v->gate ? 1.0f : 0.0f) : v->env;
+            }
+
+            /* ---- knob tick: smoothed panel knobs + the held CPU-loop sources ---- */
+            if (knob_now) {
+                float env = v->env, lfo = v->lfo_h;
                 /* DCO CV = KCV + LFO + ADSR + BENDER (+ each bank's master clock) */
-                float base = v->note + s->pitch_bend + mtune + oct + v->detune
-                           + s->mod_wheel * 0.5f * lfo;                 /* wheel vibrato ≤ ±0.5 st */
-                float pit_lfo = s->lfo_pitch * s->lfo_pitch * 12.0f * lfo;           /* ≤ ±12 st */
-                float pit_env = s->env_pitch * s->env_pitch * 24.0f
-                              * (s->pitch_pol ? -env : env);                         /* ≤ 24 st */
+                float base = v->note + v->bend_h + s->sm.master_tune * 0.01f + oct + v->detune;
+                float pit_lfo = s->sm.lfo_pitch * s->sm.lfo_pitch * 12.0f * lfo;     /* <= +-12 st */
+                float pit_env = s->sm.env_pitch * s->sm.env_pitch * 24.0f
+                              * (s->pitch_pol ? -env : env);                         /* <= 24 st */
                 float n1 = base + RANGE_OCT[s->range1] + s->clk_drift[0] * drift_st
                          + (s->fm_lfo1 ? pit_lfo : 0.0f) + (s->fm_env1 ? pit_env : 0.0f);
-                float n2 = base + RANGE_OCT[s->range2] + s->tune2 + s->fine2 * 0.01f
+                float n2 = base + RANGE_OCT[s->range2] + s->sm.tune2 + s->sm.fine2 * 0.01f
                          + s->clk_drift[1] * drift_st
                          + (s->fm_lfo2 ? pit_lfo : 0.0f) + (s->fm_env2 ? pit_env : 0.0f);
                 const float fmax = SAMPLE_RATE * 0.45f;
@@ -726,16 +765,13 @@ static void render_block(void *instance, int16_t *out_lr, int frames) {
 
                 /* VCF CV = KCV + CUTOFF + LFO + ADSR. Pitch Follow 100% = 1:1
                  * (the cutoff law spans LOG2_1000 octaves per unit). */
-                float kf = s->key_follow * (v->note + oct - 60.0f) / (12.0f * LOG2_1000);
-                float cut = clampf(s->cutoff + kf
-                            + s->env_mod * (s->env_pol ? -env : env)
-                            + s->lfo_mod * lfo
+                float kf = s->sm.key_follow * (v->note + oct - 60.0f) / (12.0f * LOG2_1000);
+                float cut = clampf(s->sm.cutoff + kf
+                            + s->sm.env_mod * (s->env_pol ? -env : env)
+                            + s->sm.lfo_mod * lfo
                             + v->tol_vcf * s->drift * 0.012f, 0.0f, 1.0f);
                 v->a_t = vcf_coef(20.0f * powf(1000.0f, cut));          /* 20 Hz .. 20 kHz */
                 if (v->a < 0.0f) v->a = v->a_t;
-
-                /* VCA CV = ADSR (or the key gate in Gate mode) */
-                v->vca_t = (s->vca_mode == VCA_GATE) ? (v->gate ? 1.0f : 0.0f) : env;
             }
 
             float f1 = v->k_f1, f2 = v->k_f2;
@@ -765,7 +801,7 @@ static void render_block(void *instance, int16_t *out_lr, int frames) {
             }
 
             /* BAL (source mix) */
-            float src = lerpf(o1, o2, s->src_mix);
+            float src = lerpf(o1, o2, s->sm.src_mix);
             /* DC blocker (removes pulse/noise offsets; keeps the DAC AC-coupled) */
             float dcb = src - v->dcb_x1 + 0.9995f * v->dcb_y1;
             v->dcb_x1 = src; v->dcb_y1 = dcb; src = dcb;
@@ -786,10 +822,10 @@ static void render_block(void *instance, int16_t *out_lr, int frames) {
             }
         }
 
-        mix *= out_gain;
+        mix *= s->sm.vca_level * gain_k;
 
         /* ---- the one HPF, on the mixed voices (first order) ---- */
-        s->hp_z += hp_g * (mix - s->hp_z);
+        s->hp_z += s->sm.hp_g * (mix - s->hp_z);
         if (fabsf(s->hp_z) < 1e-20f) s->hp_z = 0.0f;           /* denormal guard */
         mix -= s->hp_z;
 
@@ -828,7 +864,7 @@ static void render_block(void *instance, int16_t *out_lr, int frames) {
         }
 
         /* output stage: transparent soft limiter + hard-clamp guard */
-        l = l * s->volume; r = r * s->volume;
+        l = l * s->sm.volume; r = r * s->sm.volume;
 #ifndef JX_LINEAR_OUT
         l = softlim(l); r = softlim(r);
 #endif

@@ -9,8 +9,13 @@ Full reverse-engineering notes and the agreed page/knob map: **`design-spec.md`*
 
 ## Voice architecture (traced to the service-notes schematics — keep it that way)
 - **6-voice polyphonic** (+ Unison / Mono with last-note memory), 2 DCOs per voice.
-- **10 ms CPU loop** (`CTL_TICK` 441): envelopes, the shared LFO and every DCO/VCF/VCA CV are
-  refreshed once per loop, per voice from its note-on (so note timing isn't quantised).
+- **10 ms CPU loop** (`CTL_TICK` 441): envelopes, the shared LFO and the bender are refreshed
+  once per loop, per voice from its note-on (so note timing isn't quantised).
+- **Knob smoothing**: continuous panel knobs (cutoff, resonance, env/LFO mod, pitch follow, HPF,
+  source mix, VCA level, volume, sustain, LFO/ENV pitch depth, DCO-2 tune/fine, master tune) go
+  through a 10 ms one-pole (`s->sm`, `SM_COEF`). Pitch + cutoff are re-applied every `KNOB_TICK`
+  (32 samples) from the smoothed knobs + the held CPU-loop sources, so knob turns glide while
+  env/LFO keep the 10 ms JX stepping. Render reads `s->sm.*`, never the raw knob, for these.
 - **One ADSR per voice** (linear attack, exponential decay/release, both τ = T/3), fanned to
   VCA + VCF (depth+polarity) + DCO pitch (depth+polarity). One shared LFO (tri/square/random)
   with per-voice delay fade. No velocity (the JX-3P keyboard has none). HOLD = CC64.
