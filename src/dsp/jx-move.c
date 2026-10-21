@@ -56,6 +56,18 @@ static inline float ftanh(float x) {
 /* modulation (pitch, cutoff, pulse width) is evaluated every CTL samples */
 #define CTL 8
 
+/* Output soft limiter: exactly transparent below the knee, then a gentle
+ * compression of the overshoot toward a ±1 ceiling. Unlike a blanket tanh it
+ * does NOT round normal-level signals, so patches stay clean until they'd clip. */
+#define OUT_KNEE 0.80f
+static inline float softlim(float x) {
+    float a = fabsf(x);
+    if (a <= OUT_KNEE) return x;
+    float s = x < 0.0f ? -1.0f : 1.0f;
+    float o = a - OUT_KNEE;                         /* overshoot above the knee */
+    return s * (OUT_KNEE + (1.0f - OUT_KNEE) * (1.0f - expf(-o / (1.0f - OUT_KNEE))));
+}
+
 static float note_to_freq(float note) {
     return 440.0f * powf(2.0f, (note - 69.0f) / 12.0f);
 }
@@ -120,6 +132,7 @@ typedef struct {
     /* envelope */
     int    estage;          /* 0=atk 1=dcy 2=sus 3=rel 4=off */
     float  env;
+    float  gate_env;        /* de-clicked key gate for VCA Gate mode */
 
     /* LFO delay (the LFO itself is shared, like the JX's single CPU LFO) */
     float  lfo_delay_t;     /* elapsed since note-on, for delay fade */
@@ -250,6 +263,19 @@ static void destroy_instance(void *instance) { free(instance); }
 /* ── voice alloc ────────────────────────────────────────────────────────── */
 
 static void voice_on(synth_t *s, voice_t *v, int note, float vel, float det) {
+    /* The JX DCO counters free-run, so a note starts at whatever phase they are
+     * in. Give a voice starting from silence a random phase: without this, voices
+     * struck together (chords, and above all Unison) start in phase and sum into
+     * one coherent spike. Sounding voices keep their phase (no click). */
+    if (!v->active || v->env < 0.001f) {
+        if (!v->rng) v->rng = 0x2545F491u + note;
+        dco_t *ds[2] = {&v->d1, &v->d2};
+        for (int k = 0; k < 2; k++) {
+            float ph = 0.5f + 0.5f * xf(&v->rng);
+            ds[k]->c = ds[k]->r = ph;
+            ds[k]->y1 = ds[k]->y2 = ds[k]->carry = 0.0f;
+        }
+    }
     v->active = 1; v->gate = 1; v->note = note; v->vel = vel;
     v->detune = det;
     v->estage = 0; /* attack (env keeps current level for legato-ish) */
@@ -270,11 +296,30 @@ static void note_on(synth_t *s, int note, float vel) {
         }
         return;
     }
-    /* POLY_6: find free or steal oldest */
-    int idx = -1; uint32_t best = 0xffffffffu;
-    for (int i = 0; i < N_VOICES; i++) {
-        if (!s->v[i].active) { idx = i; break; }
-        if (s->v[i].age < best) { best = s->v[i].age; idx = i; }
+    /* POLY_6 allocation, in priority order:
+     *  1. a voice already holding this note  -> retrigger it (so a duplicate
+     *     note-on, e.g. from two MIDI sources, can't consume two voices — the
+     *     cause of the "only 3-voice" halving),
+     *  2. a free voice,
+     *  3. the quietest RELEASED voice (gate up — a fading tail, never a held
+     *     note; the old oldest-first rule cut held notes while tails kept
+     *     their slots, which felt like 3-voice polyphony),
+     *  4. the oldest voice overall. */
+    int idx = -1;
+    for (int i = 0; i < N_VOICES; i++)
+        if (s->v[i].active && s->v[i].note == note) { idx = i; break; }
+    if (idx < 0)
+        for (int i = 0; i < N_VOICES; i++)
+            if (!s->v[i].active) { idx = i; break; }
+    if (idx < 0) {
+        float quietest = 2.0f;
+        for (int i = 0; i < N_VOICES; i++)
+            if (!s->v[i].gate && s->v[i].env < quietest) { quietest = s->v[i].env; idx = i; }
+    }
+    if (idx < 0) {
+        uint32_t best = 0xffffffffu;
+        for (int i = 0; i < N_VOICES; i++)
+            if (s->v[i].age < best) { best = s->v[i].age; idx = i; }
     }
     voice_on(s, &s->v[idx], note, vel, 0.0f);
 }
@@ -592,16 +637,27 @@ static void render_block(void *instance, int16_t *out_lr, int frames) {
                 filt = filt - v->hp_z;
             }
 
-            /* ---- VCA ---- */
-            float amp = (s->vca_mode == VCA_GATE) ? (v->active ? 1.0f : 0.0f) : envu;
+            /* ---- VCA ----
+             * Gate mode follows the key (organ-style) through a ~2 ms de-click;
+             * previously it stayed fully open until the hidden envelope's release
+             * finished and then cut off — a pop on every note-off. */
+            v->gate_env += 0.0113f * ((v->gate ? 1.0f : 0.0f) - v->gate_env);
+            float amp = envu;
+            if (s->vca_mode == VCA_GATE) {
+                amp = v->gate_env;
+                if (!v->gate && v->gate_env < 0.0001f) { v->active = 0; v->estage = 4; }
+            }
             /* the JX-3P keyboard has no velocity: amplitude is the envelope alone */
             mix += filt * amp;
         }
 
-        /* Mono can never stack voices, so it gets 2x so basses/leads sit level
-         * with a played chord; the tanh output stage still guards the peaks. */
-        float mode_gain = (s->poly == POLY_MONO) ? 2.0f : 1.0f;
-        mix *= s->vca_level * (0.9f / N_VOICES) * 3.0f * mode_gain;
+        /* Fixed per-voice gain; the soft limiter (not a blanket tanh) absorbs
+         * dense-chord stacking without rounding normal levels. Preset levels are
+         * normalised so a 4-note chord / a mono note peaks around -3..-5 dBFS. */
+        /* Mono can't stack, so it is lifted to sit with played chords; Unison
+         * stacks six voices on one note, so it is pulled down. */
+        float mode_gain = (s->poly == POLY_MONO) ? 1.6f : (s->poly == POLY_UNISON) ? 0.85f : 1.0f;
+        mix *= s->vca_level * 0.5f * mode_gain;
 
         /* ---- global BBD stereo chorus ----
          * Roland BBD-chorus model: the input is band-limited (BBD bandwidth),
@@ -653,14 +709,15 @@ static void render_block(void *instance, int16_t *out_lr, int frames) {
             float wetL = s->cho_lp_l * 4.0f * s->cho_env_l;
             float wetR = s->cho_lp_r * 4.0f * s->cho_env_r;
 
-            l = mix * 0.7f + wetL * 0.7f;
-            r = mix * 0.7f - wetR * 0.7f;          /* invert wet R for width */
+            l = mix * 0.6f + wetL * 0.6f;
+            r = mix * 0.6f - wetR * 0.6f;          /* invert wet R for width */
         }
 
-        /* output stage: soft limit (transparent when quiet, tames stacked-voice
-         * peaks in unison/chords) then hard-clamp as a final guard */
-        l = tanhf(l * s->volume);
-        r = tanhf(r * s->volume);
+        /* output stage: transparent soft limiter + hard-clamp guard */
+        l = l * s->volume; r = r * s->volume;
+#ifndef JX_LINEAR_OUT
+        l = softlim(l); r = softlim(r);
+#endif
         out_lr[n * 2]     = (int16_t)(clampf(l, -1.0f, 1.0f) * 32767.0f);
         out_lr[n * 2 + 1] = (int16_t)(clampf(r, -1.0f, 1.0f) * 32767.0f);
     }
@@ -717,46 +774,46 @@ typedef struct {
 
 static const preset_t PRESETS[] = {
 /*  name             r1  w1  r2  w2  xm        tune fine  mix   lfoP envP pp fl1 fe1 fl2 fe2  hpf  cut  res  lfoM envM kf   ep vca      A    D    S    R    lw         lrate ldel lvl   cho     poly */
- {"Init",           R8, WS, R8, WS, XM_OFF,   0,   0,  .50f, 0,   0,   0, 0, 0, 0, 0,  0,  .75f,.10f, 0,  .40f,.30f, 0, VCA_ENV, .02f,.30f,.80f,.25f, LFO_TRI,   .35f, 0,  .85f, CHO_I,  POLY_6},
+ {"Init",           R8, WS, R8, WS, XM_OFF,   0,   0,  .50f, 0,   0,   0, 0, 0, 0, 0,  0,  .75f,.10f, 0,  .40f,.30f, 0, VCA_ENV, .02f,.30f,.80f,.25f, LFO_TRI,   .35f, 0,  1.00f, CHO_I,  POLY_6},
  /* pads & strings */
- {"JX Strings",     R8, WS, R8, WS, XM_OFF,   0,   7,  .50f,.11f, 0,   0, 1, 0, 1, 0,  .10f,.55f,.05f, 0,  .15f,.30f, 0, VCA_ENV, .55f,.60f,.85f,.70f, LFO_TRI,   .45f,.50f,.85f, CHO_I,  POLY_6},
- {"Silk Pad",       R8, WS, R4, WQ, XM_OFF,   0,   5,  .35f, 0,   0,   0, 0, 0, 0, 0,  0,  .50f,.15f,.05f,.20f,.30f, 0, VCA_ENV, .65f,.70f,.80f,.80f, LFO_TRI,   .30f, 0,  .85f, CHO_II, POLY_6},
- {"Glass Pad",      R8, WP, R4, WS, XM_OFF,   0,   4,  .50f, 0,   0,   0, 0, 0, 0, 0,  .25f,.60f,.25f, 0,  .10f,.30f, 0, VCA_ENV, .60f,.60f,.80f,.80f, LFO_TRI,   .35f, 0,  .85f, CHO_I,  POLY_6},
- {"Warm Choir",     R8, WQ, R8, WQ, XM_OFF,   0,  -8,  .50f,.10f, 0,   0, 1, 0, 1, 0,  .15f,.45f,.20f, 0,  .10f,.30f, 0, VCA_ENV, .70f,.60f,.90f,.75f, LFO_TRI,   .45f,.60f,.85f, CHO_II, POLY_6},
- {"Slow Sweep",     R8, WS, R8, WS, XM_OFF,   0,   6,  .50f, 0,   0,   0, 0, 0, 0, 0,  0,  .30f,.45f, 0,  .45f,.30f, 0, VCA_ENV, .85f,.90f,.40f,.85f, LFO_TRI,   .35f, 0,  .85f, CHO_I,  POLY_6},
- {"Space Drift",    R8, WQ, R4, WS, XM_OFF,   0,   9,  .45f,.20f, 0,   0, 1, 0, 0, 0,  .30f,.50f,.30f,.08f,.10f,.30f, 0, VCA_ENV, .90f,.80f,.80f,.90f, LFO_TRI,   .25f,.40f,.85f, CHO_II, POLY_6},
+ {"JX Strings",     R8, WS, R8, WS, XM_OFF,   0,   7,  .50f,.11f, 0,   0, 1, 0, 1, 0,  .10f,.55f,.05f, 0,  .15f,.30f, 0, VCA_ENV, .55f,.60f,.85f,.70f, LFO_TRI,   .45f,.50f,1.00f, CHO_I,  POLY_6},
+ {"Silk Pad",       R8, WS, R4, WQ, XM_OFF,   0,   5,  .35f, 0,   0,   0, 0, 0, 0, 0,  0,  .50f,.15f,.05f,.20f,.30f, 0, VCA_ENV, .65f,.70f,.80f,.80f, LFO_TRI,   .30f, 0,  0.85f, CHO_II, POLY_6},
+ {"Glass Pad",      R8, WP, R4, WS, XM_OFF,   0,   4,  .50f, 0,   0,   0, 0, 0, 0, 0,  .25f,.60f,.25f, 0,  .10f,.30f, 0, VCA_ENV, .60f,.60f,.80f,.80f, LFO_TRI,   .35f, 0,  1.00f, CHO_I,  POLY_6},
+ {"Warm Choir",     R8, WQ, R8, WQ, XM_OFF,   0,  -8,  .50f,.10f, 0,   0, 1, 0, 1, 0,  .15f,.45f,.20f, 0,  .10f,.30f, 0, VCA_ENV, .70f,.60f,.90f,.75f, LFO_TRI,   .45f,.60f,0.61f, CHO_II, POLY_6},
+ {"Slow Sweep",     R8, WS, R8, WS, XM_OFF,   0,   6,  .50f, 0,   0,   0, 0, 0, 0, 0,  0,  .30f,.45f, 0,  .45f,.30f, 0, VCA_ENV, .85f,.90f,.40f,.85f, LFO_TRI,   .35f, 0,  1.00f, CHO_I,  POLY_6},
+ {"Space Drift",    R8, WQ, R4, WS, XM_OFF,   0,   9,  .45f,.20f, 0,   0, 1, 0, 0, 0,  .30f,.50f,.30f,.08f,.10f,.30f, 0, VCA_ENV, .90f,.80f,.80f,.90f, LFO_TRI,   .25f,.40f,0.77f, CHO_II, POLY_6},
  /* brass */
- {"Poly Brass",     R8, WS, R8, WS, XM_OFF,   0,   6,  .50f, 0,   0,   0, 0, 0, 0, 0,  0,  .42f,.10f, 0,  .40f,.40f, 0, VCA_ENV, .50f,.50f,.70f,.40f, LFO_TRI,   .45f,.50f,.85f, CHO_I,  POLY_6},
- {"Soft Horns",     R8, WS, R8, WP, XM_OFF,   0,   4,  .40f, 0,   0,   0, 0, 0, 0, 0,  0,  .38f,.08f, 0,  .35f,.40f, 0, VCA_ENV, .58f,.60f,.75f,.45f, LFO_TRI,   .45f,.50f,.85f, CHO_I,  POLY_6},
- {"Brass Stab",     R8, WS, R8, WS, XM_OFF,   0,   5,  .50f, 0,   0,   0, 0, 0, 0, 0,  0,  .35f,.15f, 0,  .55f,.40f, 0, VCA_ENV, .20f,.50f,.35f,.35f, LFO_TRI,   .45f, 0,  .85f, CHO_I,  POLY_6},
+ {"Poly Brass",     R8, WS, R8, WS, XM_OFF,   0,   6,  .50f, 0,   0,   0, 0, 0, 0, 0,  0,  .42f,.10f, 0,  .40f,.40f, 0, VCA_ENV, .50f,.50f,.70f,.40f, LFO_TRI,   .45f,.50f,1.00f, CHO_I,  POLY_6},
+ {"Soft Horns",     R8, WS, R8, WP, XM_OFF,   0,   4,  .40f, 0,   0,   0, 0, 0, 0, 0,  0,  .38f,.08f, 0,  .35f,.40f, 0, VCA_ENV, .58f,.60f,.75f,.45f, LFO_TRI,   .45f,.50f,1.00f, CHO_I,  POLY_6},
+ {"Brass Stab",     R8, WS, R8, WS, XM_OFF,   0,   5,  .50f, 0,   0,   0, 0, 0, 0, 0,  0,  .35f,.15f, 0,  .55f,.40f, 0, VCA_ENV, .20f,.50f,.35f,.35f, LFO_TRI,   .45f, 0,  1.00f, CHO_I,  POLY_6},
  /* keys */
- {"JX Piano",       R8, WP, R4, WQ, XM_OFF,   0,   3,  .45f, 0,   0,   0, 0, 0, 0, 0,  .10f,.45f,.10f, 0,  .50f,.50f, 0, VCA_ENV, 0,   .78f, 0,  .55f, LFO_TRI,   .35f, 0,  .85f, CHO_I,  POLY_6},
- {"Poly Clav",      R8, WP, R8, WP, XM_OFF,   0,   0,  0,    0,   0,   0, 0, 0, 0, 0,  .35f,.55f,.30f, 0,  .40f,.50f, 0, VCA_ENV, 0,   .60f,.10f,.30f, LFO_TRI,   .35f, 0,  .85f, CHO_OFF,POLY_6},
- {"Organ",          R8, WQ, R4, WQ, XM_OFF,   0,   0,  .50f,.10f, 0,   0, 1, 0, 1, 0,  0,  .80f, 0,   0,   0,  .30f, 0, VCA_GATE,0,   0,   1,  .15f, LFO_TRI,   .55f, 0,  .80f, CHO_II, POLY_6},
- {"Harpsi",         R4, WS, R8, WP, XM_OFF,   0,   0,  .50f, 0,   0,   0, 0, 0, 0, 0,  .30f,.60f,.20f, 0,  .30f,.50f, 0, VCA_ENV, 0,   .65f, 0,  .50f, LFO_TRI,   .35f, 0,  .85f, CHO_I,  POLY_6},
- {"Bell Keys",      R8, WQ, R4, WS, XM_METAL, 7,   0,  .55f, 0,   0,   0, 0, 0, 0, 0,  .10f,.70f,.10f, 0,  .20f,.40f, 0, VCA_ENV, 0,   .80f, 0,  .70f, LFO_TRI,   .35f, 0,  .85f, CHO_I,  POLY_6},
+ {"JX Piano",       R8, WP, R4, WQ, XM_OFF,   0,   3,  .45f, 0,   0,   0, 0, 0, 0, 0,  .10f,.45f,.10f, 0,  .50f,.50f, 0, VCA_ENV, 0,   .78f, 0,  .55f, LFO_TRI,   .35f, 0,  0.56f, CHO_I,  POLY_6},
+ {"Poly Clav",      R8, WP, R8, WP, XM_OFF,   0,   0,  0,    0,   0,   0, 0, 0, 0, 0,  .35f,.55f,.30f, 0,  .40f,.50f, 0, VCA_ENV, 0,   .60f,.10f,.30f, LFO_TRI,   .35f, 0,  0.35f, CHO_OFF,POLY_6},
+ {"Organ",          R8, WQ, R4, WQ, XM_OFF,   0,   0,  .50f,.10f, 0,   0, 1, 0, 1, 0,  0,  .80f, 0,   0,   0,  .30f, 0, VCA_GATE,0,   0,   1,  .15f, LFO_TRI,   .55f, 0,  0.45f, CHO_II, POLY_6},
+ {"Harpsi",         R4, WS, R8, WP, XM_OFF,   0,   0,  .50f, 0,   0,   0, 0, 0, 0, 0,  .30f,.60f,.20f, 0,  .30f,.50f, 0, VCA_ENV, 0,   .65f, 0,  .50f, LFO_TRI,   .35f, 0,  0.96f, CHO_I,  POLY_6},
+ {"Bell Keys",      R8, WQ, R4, WS, XM_METAL, 7,   0,  .55f, 0,   0,   0, 0, 0, 0, 0,  .10f,.70f,.10f, 0,  .20f,.40f, 0, VCA_ENV, 0,   .80f, 0,  .70f, LFO_TRI,   .35f, 0,  0.63f, CHO_I,  POLY_6},
  /* bass */
- {"Poly Bass",      R16,WS, R16,WQ, XM_OFF,   0,  -4,  .50f, 0,   0,   0, 0, 0, 0, 0,  0,  .30f,.25f, 0,  .45f,.50f, 0, VCA_ENV, 0,   .55f,.30f,.25f, LFO_TRI,   .35f, 0,  .90f, CHO_OFF,POLY_MONO},
- {"Fat Unison",     R16,WS, R8, WS, XM_OFF,   0,   8,  .50f, 0,   0,   0, 0, 0, 0, 0,  0,  .40f,.20f, 0,  .40f,.50f, 0, VCA_ENV, 0,   .60f,.50f,.30f, LFO_TRI,   .35f, 0,  .85f, CHO_OFF,POLY_UNISON},
- {"Pluck Bass",     R16,WP, R16,WP, XM_OFF,   0,   0,  0,    0,   0,   0, 0, 0, 0, 0,  0,  .25f,.40f, 0,  .55f,.50f, 0, VCA_ENV, 0,   .45f, 0,  .30f, LFO_TRI,   .35f, 0,  .90f, CHO_OFF,POLY_MONO},
- {"Sub Square",     R16,WQ, R8, WQ, XM_OFF,   0,   0,  .30f, 0,   0,   0, 0, 0, 0, 0,  0,  .35f,.05f, 0,  .20f,.50f, 0, VCA_ENV, 0,   .50f,.80f,.20f, LFO_TRI,   .35f, 0,  .90f, CHO_OFF,POLY_MONO},
- {"Sync Bass",      R16,WS, R16,WS, XM_SYNC,  5,   0,  .60f, 0,  .40f, 0, 0, 0, 0, 1,  0,  .45f,.20f, 0,  .30f,.50f, 0, VCA_ENV, 0,   .50f,.40f,.25f, LFO_TRI,   .35f, 0,  .90f, CHO_OFF,POLY_MONO},
+ {"Poly Bass",      R16,WS, R16,WQ, XM_OFF,   0,  -4,  .50f, 0,   0,   0, 0, 0, 0, 0,  0,  .30f,.25f, 0,  .45f,.50f, 0, VCA_ENV, 0,   .55f,.30f,.25f, LFO_TRI,   .35f, 0,  1.00f, CHO_OFF,POLY_MONO},
+ {"Fat Unison",     R16,WS, R8, WS, XM_OFF,   0,   8,  .50f, 0,   0,   0, 0, 0, 0, 0,  0,  .40f,.20f, 0,  .40f,.50f, 0, VCA_ENV, 0,   .60f,.50f,.30f, LFO_TRI,   .35f, 0,  0.96f, CHO_OFF,POLY_UNISON},
+ {"Pluck Bass",     R16,WP, R16,WP, XM_OFF,   0,   0,  0,    0,   0,   0, 0, 0, 0, 0,  0,  .25f,.40f, 0,  .55f,.50f, 0, VCA_ENV, 0,   .45f, 0,  .30f, LFO_TRI,   .35f, 0,  1.00f, CHO_OFF,POLY_MONO},
+ {"Sub Square",     R16,WQ, R8, WQ, XM_OFF,   0,   0,  .30f, 0,   0,   0, 0, 0, 0, 0,  0,  .35f,.05f, 0,  .20f,.50f, 0, VCA_ENV, 0,   .50f,.80f,.20f, LFO_TRI,   .35f, 0,  1.00f, CHO_OFF,POLY_MONO},
+ {"Sync Bass",      R16,WS, R16,WS, XM_SYNC,  5,   0,  .60f, 0,  .40f, 0, 0, 0, 0, 1,  0,  .45f,.20f, 0,  .30f,.50f, 0, VCA_ENV, 0,   .50f,.40f,.25f, LFO_TRI,   .35f, 0,  1.00f, CHO_OFF,POLY_MONO},
  /* leads */
- {"Sync Lead",      R8, WS, R8, WS, XM_SYNC,  7,   0,  .70f,.12f,.50f, 0, 1, 0, 1, 1,  0,  .70f,.20f, 0,  .20f,.40f, 0, VCA_ENV, .02f,.55f,.70f,.30f, LFO_TRI,   .50f,.55f,.85f, CHO_I,  POLY_MONO},
- {"Unison Lead",    R8, WS, R8, WS, XM_OFF,   0,  10,  .50f,.10f, 0,   0, 1, 0, 1, 0,  0,  .60f,.25f, 0,  .30f,.40f, 0, VCA_ENV, .05f,.50f,.80f,.30f, LFO_TRI,   .50f,.50f,.85f, CHO_OFF,POLY_UNISON},
- {"Square Lead",    R8, WQ, R4, WQ, XM_OFF,   0,   4,  .30f,.12f, 0,   0, 1, 0, 1, 0,  0,  .55f,.30f, 0,  .25f,.40f, 0, VCA_ENV, .02f,.50f,.80f,.30f, LFO_TRI,   .50f,.50f,.85f, CHO_I,  POLY_MONO},
- {"Metal Lead",     R8, WQ, R8, WS, XM_METAL, 3,   0,  .60f,.10f, 0,   0, 1, 0, 1, 0,  0,  .60f,.30f, 0,  .30f,.40f, 0, VCA_ENV, .02f,.55f,.75f,.30f, LFO_TRI,   .50f,.55f,.85f, CHO_I,  POLY_MONO},
- {"Whistle",        R4, WQ, R4, WQ, XM_OFF,   0,   0,  0,   .12f, 0,   0, 1, 0, 0, 0,  0,  .62f,.70f, 0,  .10f,1.0f, 0, VCA_ENV, .30f,.50f,.90f,.35f, LFO_TRI,   .50f,.50f,.85f, CHO_I,  POLY_MONO},
+ {"Sync Lead",      R8, WS, R8, WS, XM_SYNC,  7,   0,  .70f,.12f,.50f, 0, 1, 0, 1, 1,  0,  .70f,.20f, 0,  .20f,.40f, 0, VCA_ENV, .02f,.55f,.70f,.30f, LFO_TRI,   .50f,.55f,1.00f, CHO_I,  POLY_MONO},
+ {"Unison Lead",    R8, WS, R8, WS, XM_OFF,   0,  10,  .50f,.10f, 0,   0, 1, 0, 1, 0,  0,  .60f,.25f, 0,  .30f,.40f, 0, VCA_ENV, .05f,.50f,.80f,.30f, LFO_TRI,   .50f,.50f,0.84f, CHO_OFF,POLY_UNISON},
+ {"Square Lead",    R8, WQ, R4, WQ, XM_OFF,   0,   4,  .30f,.12f, 0,   0, 1, 0, 1, 0,  0,  .55f,.30f, 0,  .25f,.40f, 0, VCA_ENV, .02f,.50f,.80f,.30f, LFO_TRI,   .50f,.50f,1.00f, CHO_I,  POLY_MONO},
+ {"Metal Lead",     R8, WQ, R8, WS, XM_METAL, 3,   0,  .60f,.10f, 0,   0, 1, 0, 1, 0,  0,  .60f,.30f, 0,  .30f,.40f, 0, VCA_ENV, .02f,.55f,.75f,.30f, LFO_TRI,   .50f,.55f,0.89f, CHO_I,  POLY_MONO},
+ {"Whistle",        R4, WQ, R4, WQ, XM_OFF,   0,   0,  0,   .12f, 0,   0, 1, 0, 0, 0,  0,  .62f,.70f, 0,  .10f,1.0f, 0, VCA_ENV, .30f,.50f,.90f,.35f, LFO_TRI,   .50f,.50f,0.57f, CHO_I,  POLY_MONO},
  /* sync / metal */
- {"Metal Bells",    R8, WQ, R4, WS, XM_METAL, 0,  13,  .60f, 0,   0,   0, 0, 0, 0, 0,  .15f,.75f,.10f, 0,  .10f,.40f, 0, VCA_ENV, 0,   .85f, 0,  .80f, LFO_TRI,   .35f, 0,  .85f, CHO_II, POLY_6},
- {"Clang",          R16,WP, R8, WS, XM_METAL, 6,   0,  .60f, 0,   0,   0, 0, 0, 0, 0,  0,  .65f,.35f, 0,  .30f,.40f, 0, VCA_ENV, 0,   .70f,.20f,.60f, LFO_TRI,   .35f, 0,  .85f, CHO_I,  POLY_6},
- {"Sync Sweep",     R8, WS, R8, WS, XM_SYNC,  0,   0,  .70f, 0,  .50f, 0, 0, 0, 0, 1,  0,  .55f,.20f, 0,  .20f,.30f, 0, VCA_ENV, .40f,.90f,.30f,.60f, LFO_TRI,   .35f, 0,  .85f, CHO_I,  POLY_6},
- {"Laser",          R8, WS, R8, WS, XM_SYNC,  0,   0,  .80f, 0,  .70f, 0, 0, 0, 0, 1,  0,  .80f,.20f, 0,  .10f,.30f, 0, VCA_ENV, 0,   .45f, 0,  .30f, LFO_TRI,   .35f, 0,  .85f, CHO_I,  POLY_MONO},
+ {"Metal Bells",    R8, WQ, R4, WS, XM_METAL, 0,  13,  .60f, 0,   0,   0, 0, 0, 0, 0,  .15f,.75f,.10f, 0,  .10f,.40f, 0, VCA_ENV, 0,   .85f, 0,  .80f, LFO_TRI,   .35f, 0,  0.72f, CHO_II, POLY_6},
+ {"Clang",          R16,WP, R8, WS, XM_METAL, 6,   0,  .60f, 0,   0,   0, 0, 0, 0, 0,  0,  .65f,.35f, 0,  .30f,.40f, 0, VCA_ENV, 0,   .70f,.20f,.60f, LFO_TRI,   .35f, 0,  0.44f, CHO_I,  POLY_6},
+ {"Sync Sweep",     R8, WS, R8, WS, XM_SYNC,  0,   0,  .70f, 0,  .50f, 0, 0, 0, 0, 1,  0,  .55f,.20f, 0,  .20f,.30f, 0, VCA_ENV, .40f,.90f,.30f,.60f, LFO_TRI,   .35f, 0,  0.80f, CHO_I,  POLY_6},
+ {"Laser",          R8, WS, R8, WS, XM_SYNC,  0,   0,  .80f, 0,  .70f, 0, 0, 0, 0, 1,  0,  .80f,.20f, 0,  .10f,.30f, 0, VCA_ENV, 0,   .45f, 0,  .30f, LFO_TRI,   .35f, 0,  1.00f, CHO_I,  POLY_MONO},
  /* fx */
- {"Noise Wind",     R8, WS, R8, WN, XM_OFF,   0,   0,  1.0f, 0,   0,   0, 0, 0, 0, 0,  0,  .52f,.60f,.30f, 0,  .00f, 0, VCA_ENV, .80f,.80f,.80f,.80f, LFO_TRI,   .20f, 0,  .85f, CHO_II, POLY_6},
- {"Random Bleeps",  R4, WQ, R4, WQ, XM_OFF,   0,   0,  0,   .60f, 0,   0, 1, 0, 0, 0,  0,  .60f,.30f, 0,  .20f,.40f, 0, VCA_ENV, 0,   .30f,.60f,.20f, LFO_RANDOM,.55f, 0,  .85f, CHO_I,  POLY_6},
- {"Wobble",         R8, WS, R8, WS, XM_OFF,   0,   5,  .50f, 0,   0,   0, 0, 0, 0, 0,  0,  .35f,.50f,.30f, 0,  .40f, 0, VCA_ENV, 0,   .50f,.90f,.30f, LFO_TRI,   .50f, 0,  .85f, CHO_OFF,POLY_MONO},
- {"Siren",          R8, WS, R8, WQ, XM_OFF,   0,   0,  .50f,.55f, 0,   0, 1, 0, 1, 0,  0,  .65f,.30f, 0,  .10f,.40f, 0, VCA_ENV, .05f,.50f,.90f,.40f, LFO_TRI,   .30f, 0,  .85f, CHO_I,  POLY_MONO},
+ {"Noise Wind",     R8, WS, R8, WN, XM_OFF,   0,   0,  1.0f, 0,   0,   0, 0, 0, 0, 0,  0,  .52f,.60f,.30f, 0,  .00f, 0, VCA_ENV, .80f,.80f,.80f,.80f, LFO_TRI,   .20f, 0,  0.85f, CHO_II, POLY_6},
+ {"Random Bleeps",  R4, WQ, R4, WQ, XM_OFF,   0,   0,  0,   .60f, 0,   0, 1, 0, 0, 0,  0,  .60f,.30f, 0,  .20f,.40f, 0, VCA_ENV, 0,   .30f,.60f,.20f, LFO_RANDOM,.55f, 0,  0.70f, CHO_I,  POLY_6},
+ {"Wobble",         R8, WS, R8, WS, XM_OFF,   0,   5,  .50f, 0,   0,   0, 0, 0, 0, 0,  0,  .35f,.50f,.30f, 0,  .40f, 0, VCA_ENV, 0,   .50f,.90f,.30f, LFO_TRI,   .50f, 0,  1.00f, CHO_OFF,POLY_MONO},
+ {"Siren",          R8, WS, R8, WQ, XM_OFF,   0,   0,  .50f,.55f, 0,   0, 1, 0, 1, 0,  0,  .65f,.30f, 0,  .10f,.40f, 0, VCA_ENV, .05f,.50f,.90f,.40f, LFO_TRI,   .30f, 0,  1.00f, CHO_I,  POLY_MONO},
 };
 #define PRESET_COUNT ((int)(sizeof(PRESETS) / sizeof(PRESETS[0])))
 

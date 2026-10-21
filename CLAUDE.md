@@ -39,7 +39,14 @@ When changing a page's knobs, update BOTH the C `get_param("ui_hierarchy")` stri
 - Band-limiting: 4-point B-spline BLEP/BLAMP at exact event times, 2-sample latency.
   Bare-oscillator aliasing ≈ −41..−44 dB at C7 (analysis floor −47 dB).
 - `FILT_DRIVE` 0.3: DCO level inside the VCF tanh stages. Hotter = audibly distorted + aliased.
-- Offline harnesses (session scratchpad): `ptest.c` presets, `spec.c` aliasing/CPU, `idle.c` hiss.
+- Gain staging: per-voice gain 0.5 x vca_level (Mono x1.6, Unison x0.85), chorus 0.6 dry /
+  0.6 wet, then `softlim()` — exactly transparent below 0.80, soft above. Preset `lvl` values are
+  normalised so a 4-note chord / mono note peaks ~0.6 (all presets 0.4–0.76). Never go back to a
+  blanket output tanh: 20/33 presets used to sit at full scale and overloaded the user's interface.
+- Voices start from silence at a random DCO phase (free-running counters); otherwise chords and
+  Unison sum coherently. Allocation: same note -> free -> quietest released -> oldest.
+- Offline harnesses (session scratchpad): `ptest.c` presets, `spec.c` aliasing/CPU, `idle.c` hiss,
+  `gain.c` (build with -DJX_LINEAR_OUT) true peaks + voice/held-note checks, `width.c` chorus width.
 
 ## Faithful-DSP stages (all done; history kept for context)
 1. **Oscillators** — add the JX constant-current rectangular→saw amplitude law + fixed
