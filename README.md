@@ -22,7 +22,7 @@ built for the [Schwung](https://github.com/charlesvestal/schwung) framework.
 - Envelopes, LFO and all control voltages run on the JX's ~10 ms CPU loop; the VCA's RC-smoothed
   CV keeps it click-free. One shared LFO (Sine / Square / Random) with a per-voice Delay.
 - **Dual-BBD stereo chorus** from the schematic: two MN3009 lines swept in anti-phase by a slow
-  triangle, with 4-pole Butterworth pre/post filters (Off / I authentic / II faster).
+  triangle, with 4-pole Butterworth pre/post filters (Off / I authentic / II faster + deeper: 0.83 Hz, 1.7–8.5 ms).
 - Not velocity-sensitive, like the original keyboard. HOLD pedal (CC64). Mono/Unison remember held notes.
 - **Drift** modelled on the two master oscillators (DCO-1 vs DCO-2 beat slowly) plus per-voice
   filter/VCA tolerances.

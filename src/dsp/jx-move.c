@@ -725,7 +725,12 @@ static void render_block(void *instance, int16_t *out_lr, int frames) {
     /* Sweep = IC2 Schmitt + integrator: +-11.2 V thresholds (R45/R44), C15 0.1u
      * charged through R43 220k from the R46/R42 divider -> 2.45 s period, 0.41 Hz
      * (confirmed on Roland's demo audio). Mode II is the approved extra: 2x. */
-    const float cho_rate = (s->chorus == CHO_II) ? 0.82f : 0.41f;          /* Hz */
+    const float cho_rate = (s->chorus == CHO_II) ? 0.83f : 0.41f;          /* Hz */
+    /* BBD clock sweep: I = the JX's 23.9..76.1 kHz (1.7..5.4 ms). II (not on the
+     * hardware) sweeps wider and lower, 15..75 kHz (1.7..8.5 ms; channel 2 to
+     * 10 ms, inside CHORUS_MAXDL): a deeper, faster, clearly different chorus. */
+    const float cho_c   = (s->chorus == CHO_II) ? 45000.0f : 50500.0f;
+    const float cho_dev = (s->chorus == CHO_II) ? 30000.0f : 26600.0f;
 
     for (int n = 0; n < frames; n++) {
         /* ---- 10 ms knob smoothing ---- */
@@ -903,7 +908,7 @@ static void render_block(void *instance, int16_t *out_lr, int frames) {
             /* channel 2 runs ~15% slower: the two clock VCOs are trimmed apart
              * (VR8/VR9, part tolerances) -- fitted to Roland's demo audio, it is
              * what gives the JX its once-per-sweep swell, even summed to mono */
-            float fclk = (50500.0f + 26600.0f * (c ? -tri : tri)) * (c ? 0.85f : 1.0f);
+            float fclk = (cho_c + cho_dev * (c ? -tri : tri)) * (c ? 0.85f : 1.0f);
             float d = (SAMPLE_RATE * 128.0f) / fclk;                        /* samples */
             float rp = (float)s->cho_w - d;
             if (rp < 0.0f) rp += CHORUS_MAXDL;
