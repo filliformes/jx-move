@@ -1,7 +1,8 @@
-# JX-move — Claude Code context
+# JX (module id `jx-move`) — Claude Code context
 
 ## What this is
-A faithful **Roland JX-3P** port for Ableton Move. Schwung `sound_generator`,
+A faithful **Roland JX-3P** port for Ableton Move, displayed as **"JX"** (`get_param("name")`,
+module.json `name`/`abbrev`); the module id and install folder stay `jx-move` so saved sets load. Schwung `sound_generator`,
 `plugin_api_v2_t`, language C. Author/brand: **Filliformes** (never the real name in
 `module.json` author, LICENSE, or source headers).
 
@@ -17,8 +18,9 @@ Full reverse-engineering notes and the agreed page/knob map: **`design-spec.md`*
   (32 samples) from the smoothed knobs + the held CPU-loop sources, so knob turns glide while
   env/LFO keep the 10 ms JX stepping. Render reads `s->sm.*`, never the raw knob, for these.
 - **One ADSR per voice** (linear attack, exponential decay/release, both τ = T/3), fanned to
-  VCA + VCF (depth+polarity) + DCO pitch (depth+polarity). One shared LFO (tri/square/random)
-  with per-voice delay fade. No velocity (the JX-3P keyboard has none). HOLD = CC64.
+  VCA + VCF (depth+polarity) + DCO pitch (depth+polarity). One shared LFO (sine/square/random — the JX LFO is a sine)
+  with per-voice delay fade. LFO Depth is cubic (`x^3 * 12 st`). Mod wheel = the JX **LFO
+  Trigger**: on a DCO whose Freq Mod LFO switch is off, vibrato = LFO Depth × wheel. No velocity (the JX-3P keyboard has none). HOLD = CC64.
 - **VCF** = IR3109: TPT 4-pole with zero-delay feedback, tanh in the resonance feedback
   (TR103/104 differential pair), no passband makeup (bass thins with resonance, like the HW).
 - **VCA** CV through two 2.2 ms RC poles (R103/C102, R104/C103) — also de-clicks Gate mode.
@@ -48,8 +50,8 @@ names (`name`) + terse panel labels (`short_name`, ≤5 chars) per param; contin
 exchanged **0–10** at the API boundary (`PANEL_SCALE`, `is_panel_key`; `min 0 max 10 step 0.1
 display_format "%.1f"`) while the engine stays 0–1. State carries `"panel":"10"`; untagged
 (legacy) states are lifted ×10 on load. Switch positions in panel words (ENV/Gate, Pos/Neg,
-Tri/Square/Random, Poly/Unison/Mono); `legacy_alias()` still accepts the old names. Patches
-show numbered ("01 Init"); `parse_preset` accepts numbered or bare names. Test harnesses drive
+Sine/Square/Random, Poly/Unison/Mono); `legacy_alias()` still accepts the old names. Patches
+show numbered ("01 C1", "33 Init"); `parse_preset` accepts numbered or bare names. Test harnesses drive
 the engine in 0–1 with `-DPANEL_SCALE=1.0f`; `ui.c`/`face.c` test the real 0–10 wire.
 The C CHAIN_PARAMS / UI_HIERARCHY / module.json are generated together (scratchpad `panel.py`
 pattern) — keep them identical.
@@ -70,18 +72,24 @@ When changing a page's knobs, update BOTH the C `get_param("ui_hierarchy")` stri
   DCOs' falling edges) and forces DCO-2 through the integrator.
 - Band-limiting: 4-point B-spline BLEP/BLAMP at exact event times, 2-sample latency.
   Bare-oscillator aliasing ≈ −41..−44 dB at C7 (analysis floor −47 dB).
-- Gain staging: per-voice gain 1.1 x vca_level (Mono x1.6, Unison x0.85), chorus 0.6 dry /
-  0.6 wet, then `softlim()` — exactly transparent below 0.80, soft above. Preset `lvl` values are
-  normalised on short-term loudness (max 50 ms RMS ≈ 0.20, 12 trials — random DCO phase makes
-  single trials vary ±30%), peaks ≤ ~0.8. Never go back to a blanket output tanh: 20/33 presets
-  used to sit at full scale and overloaded the user's interface.
-- Pitch Follow 100% = 1:1 key tracking (cutoff law spans LOG2_1000 octaves per unit).
+- **Laws calibrated on the factory bank** (the tape's knob readings are ground truth):
+  VCF CV in octaves = `cutoff*CUT_OCT(9) + key_follow*(note-KCV_REF(36))/12 + env*ENV_OCT(7)
+  + lfo*LFO_OCT(7)` above `CUT_F0` 60 Hz (key CV is 0 at the bottom key, C2). HPF 20 Hz →
+  `HPF_FMAX` 800 Hz. Pitch Follow 10 = 1:1.
+- Gain staging: VCA = `vca_drive(filt * vca2 * vca_level / 0.6)` — linear to 1.0, soft ceiling
+  1.25 (owner's manual Note 5: Level too high distorts) — then `OUT_GAIN` 0.70 × mode gain
+  (Mono 1.6, Unison 0.85), chorus 0.6 dry / 0.6 wet, `softlim()` (transparent < 0.80). Factory
+  patches use their own tape VCA Level; the originals' `lvl` are normalised to the factory median
+  short-term loudness (≈0.18). Never go back to a blanket output tanh (it overloaded the
+  user's interface).
 - Voices start from silence at a random DCO phase (free-running counters); otherwise chords and
   Unison sum coherently. Allocation: same note -> free -> quietest released -> oldest.
 - Offline harnesses (session scratchpad): `ptest.c` presets, `spec.c` aliasing/CPU, `idle.c` hiss,
   `gain.c` (build with -DJX_LINEAR_OUT) true peaks + voice/held-note checks, `width.c` chorus width,
   `behave.c` (-DNEW) VCF tuning/key tracking, mono memory, HOLD, Gate click, drift;
-  `loud.c` + `norm.py` short-term-loudness preset normalisation.
+  `loud.c` + `norm.py` short-term-loudness preset normalisation; `calib.c` factory-bank
+  level/brightness probe; `trig.c` wheel = LFO Trigger + sine check. Tape decode: `tape_final.py`,
+  `tape_report.py`, `factory_import.py`, `laws.py` (converts the originals when laws change).
 
 ## Faithful-DSP stages (all done; history kept for context)
 1. **Oscillators** — add the JX constant-current rectangular→saw amplitude law + fixed
@@ -90,8 +98,11 @@ When changing a page's knobs, update BOTH the C `get_param("ui_hierarchy")` stri
    a ring-mod placeholder).
 3. **VCF** — replace the ladder stand-in with a clean-room IR3109 OTA 4-pole model.
 4. **Chorus** — replace the modulated-delay stand-in with BBD companding/voicing.
-5. ~~Presets~~ — DONE: 33-patch built-in bank (`PRESETS[]` table in `jx-move.c`, applied by the
-   `preset` enum; names must match the `preset` options in `CHAIN_PARAMS` and `module.json`).
+5. ~~Presets~~ — DONE: 65 patches in `PRESETS[]`: 01–32 = the JX-3P factory bank C1–D16,
+   decoded from Roland's factory data cassette (checksum-verified; user OK'd publishing),
+   then the `/* ── JX-move originals ── */` marker and 33 originals (Init is 33; `set_defaults`
+   finds it by name). Names must match the `preset` options in `CHAIN_PARAMS` and `module.json`.
+   Never retune factory rows to fit a law change — change the law, convert only the originals.
 
 ## Critical constraints (Schwung)
 - `.so` MUST be named `dsp.so`; module.json `dsp:"dsp.so"`.

@@ -1,4 +1,6 @@
-# JX-move
+# JX
+
+*(module id `jx-move`)*
 
 A faithful **Roland JX-3P** port for [Ableton Move](https://www.ableton.com/move/),
 built for the [Schwung](https://github.com/charlesvestal/schwung) framework.
@@ -18,14 +20,20 @@ built for the [Schwung](https://github.com/charlesvestal/schwung) framework.
   JX's single non-resonant **HPF** on the voice mix.
 - One ADSR per voice fanned to **VCA, VCF and DCO pitch** (independent depth + polarity).
 - Envelopes, LFO and all control voltages run on the JX's ~10 ms CPU loop; the VCA's RC-smoothed
-  CV keeps it click-free. One shared LFO (Triangle / Square / Random) with a per-voice Delay.
+  CV keeps it click-free. One shared LFO (Sine / Square / Random) with a per-voice Delay.
 - **Dual-BBD stereo chorus** from the schematic: two MN3009 lines swept in anti-phase by a slow
   triangle, with 4-pole Butterworth pre/post filters (Off / I authentic / II faster).
 - Not velocity-sensitive, like the original keyboard. HOLD pedal (CC64). Mono/Unison remember held notes.
 - **Drift** modelled on the two master oscillators (DCO-1 vs DCO-2 beat slowly) plus per-voice
   filter/VCA tolerances.
-- **33 factory presets** — pads & strings, brass, keys, bass, leads, sync/metal and FX
-  (Patch page → Preset). Loading a preset keeps your octave, tuning, bend range, volume and drift.
+- **The JX-3P factory bank** — patches 01–32 are the original programmable bank C1–D16,
+  decoded from Roland's factory data cassette (every record checksum-verified, both tape copies
+  agreeing). Knob positions are the tape's own pot readings; the engine's filter, envelope, VCA
+  and LFO-depth laws were calibrated so the bank speaks at the levels and brightness it was voiced for.
+- **33 JX-move originals** (34–65; 33 is Init) — pads, brass, keys, bass, leads, sync/metal and FX.
+  Loading a patch keeps your octave, tuning, bend range, volume and drift.
+- **Mod wheel = the JX's LFO Trigger**: on a DCO whose LFO switch is off, the wheel brings in
+  vibrato at the patch's LFO Depth (owner's manual, Note 2).
 
 ## Pages & controls
 
@@ -40,7 +48,7 @@ Knobs 1–8 edit the current page.
 | **Freq Mod** | LFO Depth · ENV Depth · ENV Polarity · DCO-1 LFO · DCO-1 ENV · DCO-2 LFO · DCO-2 ENV · Octave |
 | **VCF / VCA** | HPF · Cutoff Freq · Resonance · LFO Mod · ENV Mod · Pitch Follow · ENV Polarity · VCA Mode |
 | **ENV / LFO** | Attack · Decay · Sustain · Release · LFO Waveform · LFO Rate · LFO Delay Time · VCA Level |
-| **Patch** | Patch (01–33) · Random · Init · Master Tune · Bend Range · Key Assign · Volume · Drift |
+| **Patch** | Patch (01–65) · Random · Init · Master Tune · Bend Range · Key Assign · Volume · Drift |
 
 ## Building
 
@@ -61,7 +69,7 @@ Or install via the Schwung Manager.
 ## Status
 
 v0.1.0 in progress — faithful DCOs, Metal, IR3109-style VCF, BBD chorus and the preset bank are
-built; on-device voicing is next (see `design-spec.md`).
+built, the factory bank is in and the engine is calibrated against it (see `design-spec.md`).
 
 ## License
 
