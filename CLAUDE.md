@@ -7,12 +7,22 @@ A faithful **Roland JX-3P** port for Ableton Move. Schwung `sound_generator`,
 
 Full reverse-engineering notes and the agreed page/knob map: **`design-spec.md`**.
 
-## Voice architecture
-- **6-voice polyphonic** (+ Unison / Mono modes), 2 DCOs per voice.
-- **One ADSR per voice**, fanned to VCA + VCF (depth+polarity) + DCO pitch (depth+polarity).
-- **One shared LFO** (tri/square/random) with per-voice delay fade-in; targets DCO pitch and VCF.
-- No velocity (JX-3P keyboard isn't velocity-sensitive).
-- IR3109-style 4-pole VCF + non-resonant HPF; BBD-style global stereo chorus.
+## Voice architecture (traced to the service-notes schematics — keep it that way)
+- **6-voice polyphonic** (+ Unison / Mono with last-note memory), 2 DCOs per voice.
+- **10 ms CPU loop** (`CTL_TICK` 441): envelopes, the shared LFO and every DCO/VCF/VCA CV are
+  refreshed once per loop, per voice from its note-on (so note timing isn't quantised).
+- **One ADSR per voice** (linear attack, exponential decay/release, both τ = T/3), fanned to
+  VCA + VCF (depth+polarity) + DCO pitch (depth+polarity). One shared LFO (tri/square/random)
+  with per-voice delay fade. No velocity (the JX-3P keyboard has none). HOLD = CC64.
+- **VCF** = IR3109: TPT 4-pole with zero-delay feedback, tanh in the resonance feedback
+  (TR103/104 differential pair), no passband makeup (bass thins with resonance, like the HW).
+- **VCA** CV through two 2.2 ms RC poles (R103/C102, R104/C103) — also de-clicks Gate mode.
+- **HPF**: one first-order HPF on the summed voices (after the mixer, before the chorus).
+- **Chorus**: shared 4th-order Butterworth pre-filter (~10 kHz) -> two MN3009 BBDs swept by one
+  triangle and its inverse (0.25 Hz, delay 1.66–5.35 ms via the clock VCO), each with its own
+  Butterworth post-filter; L = dry + BBD1, R = dry + BBD2. No compander (none on the board).
+- **Drift**: DCO-1 and DCO-2 have separate master oscillators (mTR10/mTR11) that wander
+  independently (≤ ±6 cents at Drift 1); per-voice VCF/VCA component tolerances.
 
 ## Repo structure
 - `src/dsp/jx-move.c` — all DSP (voice engine, MIDI, params, pages, chorus).
@@ -38,15 +48,18 @@ When changing a page's knobs, update BOTH the C `get_param("ui_hierarchy")` stri
   DCOs' falling edges) and forces DCO-2 through the integrator.
 - Band-limiting: 4-point B-spline BLEP/BLAMP at exact event times, 2-sample latency.
   Bare-oscillator aliasing ≈ −41..−44 dB at C7 (analysis floor −47 dB).
-- `FILT_DRIVE` 0.3: DCO level inside the VCF tanh stages. Hotter = audibly distorted + aliased.
-- Gain staging: per-voice gain 0.5 x vca_level (Mono x1.6, Unison x0.85), chorus 0.6 dry /
+- Gain staging: per-voice gain 1.1 x vca_level (Mono x1.6, Unison x0.85), chorus 0.6 dry /
   0.6 wet, then `softlim()` — exactly transparent below 0.80, soft above. Preset `lvl` values are
-  normalised so a 4-note chord / mono note peaks ~0.6 (all presets 0.4–0.76). Never go back to a
-  blanket output tanh: 20/33 presets used to sit at full scale and overloaded the user's interface.
+  normalised on short-term loudness (max 50 ms RMS ≈ 0.20, 12 trials — random DCO phase makes
+  single trials vary ±30%), peaks ≤ ~0.8. Never go back to a blanket output tanh: 20/33 presets
+  used to sit at full scale and overloaded the user's interface.
+- Pitch Follow 100% = 1:1 key tracking (cutoff law spans LOG2_1000 octaves per unit).
 - Voices start from silence at a random DCO phase (free-running counters); otherwise chords and
   Unison sum coherently. Allocation: same note -> free -> quietest released -> oldest.
 - Offline harnesses (session scratchpad): `ptest.c` presets, `spec.c` aliasing/CPU, `idle.c` hiss,
-  `gain.c` (build with -DJX_LINEAR_OUT) true peaks + voice/held-note checks, `width.c` chorus width.
+  `gain.c` (build with -DJX_LINEAR_OUT) true peaks + voice/held-note checks, `width.c` chorus width,
+  `behave.c` (-DNEW) VCF tuning/key tracking, mono memory, HOLD, Gate click, drift;
+  `loud.c` + `norm.py` short-term-loudness preset normalisation.
 
 ## Faithful-DSP stages (all done; history kept for context)
 1. **Oscillators** — add the JX constant-current rectangular→saw amplitude law + fixed

@@ -3,9 +3,9 @@
  * A faithful Roland JX-3P port for Ableton Move.
  * Author: Filliformes
  * License: MIT
- * Architecture: 6-voice polyphonic (+ Unison / Mono), 2 DCOs per voice,
- *               one ADSR + one LFO per voice, IR3109-style 4-pole VCF,
- *               non-resonant HPF, BBD-style global chorus.
+ * Architecture: 6-voice polyphonic (+ Unison / Mono), 2 DCOs per voice, one
+ *               ADSR per voice + one shared LFO on a 10 ms CPU loop, IR3109 VCF,
+ *               VCA with RC-smoothed CV, global HPF, dual-BBD stereo chorus.
  *
  * API: plugin_api_v2_t  |  Audio: 44100Hz, 128 frames/block, stereo int16 out.
  *
@@ -22,20 +22,31 @@
 #define SAMPLE_RATE   44100.0f
 #define N_VOICES      6
 #define TWO_PI        6.28318530717958647692f
-#define CHORUS_MAXDL  2048          /* samples (~46ms @44.1k) */
+#define PI_F          3.14159265358979323846f
+#define CHORUS_MAXDL  512           /* samples (11.6 ms; the BBD sweep tops out ~5.4 ms) */
+#define IDLE_SAMPLES  4096          /* silence after the last voice before render sleeps */
+
+/* The JX-3P CPU refreshes envelopes + LFO and writes every DCO/VCF/VCA CV once
+ * per main loop, "approx. 10 mS" (service notes, Program Steps 1-6). Modulation
+ * here runs at that rate: DCO pitch steps (counter reload), VCF cutoff steps
+ * (S/H), and the VCA CV is smoothed by its RC network (below). */
+#define CTL_TICK      441           /* samples = 10.0 ms */
+#define CTL_DT        (CTL_TICK / SAMPLE_RATE)
+
+/* VCA CV filter: R103/C102 and R104/C103 (100k x 0.022uF) = two 2.2 ms poles */
+#define VCA_RC_COEF   0.010256f     /* 1 - exp(-1 / (0.0022 * 44100)) */
+
+/* VCF resonance feedback passes through the TR103/TR104 differential pair; its
+ * tanh-like transfer limits the loop. Level (in DCO units) where it bends. */
+#define FB_SAT        0.8f
+
+#define LOG2_1000     9.965784f     /* octaves spanned by the 0..1 cutoff law */
 
 /* JX "pulse": the DCO integrator over-biased to a fixed (maximum) charge current,
  * so its ramp to the rail lasts a fixed TIME rather than a fixed duty — thin at
  * low notes, fuller up high (service notes + waveform chart). The time is
  * estimated from the DCO-CV ceiling (~top of the range); tune on device. */
 #define JX_PULSE_T    0.00018f      /* seconds */
-
-/* Level of the DCO mix inside the VCF's OTA stages. The DCOs are ±1; driving the
- * tanh stages that hot distorts (and aliases) every patch, where the real IR3109
- * runs near-linear and only saturates at high resonance. */
-#ifndef FILT_DRIVE
-#define FILT_DRIVE    0.3f
-#endif
 
 /* ── small helpers ──────────────────────────────────────────────────────── */
 
@@ -45,7 +56,7 @@ static inline float clampf(float x, float lo, float hi) {
 static inline float lerpf(float a, float b, float t) { return a + (b - a) * t; }
 
 /* Padé tanh: within ~2% of tanhf for |x| < 3, exactly ±1 beyond (continuous
- * there), several times cheaper. Used for the OTA saturation stages. */
+ * there), several times cheaper. */
 static inline float ftanh(float x) {
     if (x >  3.0f) return  1.0f;
     if (x < -3.0f) return -1.0f;
@@ -53,8 +64,23 @@ static inline float ftanh(float x) {
     return x * (27.0f + x2) / (27.0f + 9.0f * x2);
 }
 
-/* modulation (pitch, cutoff, pulse width) is evaluated every CTL samples */
-#define CTL 8
+/* RBJ biquad (TDF2), for the chorus's Sallen-Key pre/post filters */
+typedef struct { float b0, b1, b2, a1, a2, z1, z2; } biquad_t;
+
+static void biquad_lp(biquad_t *q, float fc, float Q) {
+    float w = TWO_PI * fc / SAMPLE_RATE, cs = cosf(w), al = sinf(w) / (2.0f * Q);
+    float a0 = 1.0f + al;
+    q->b0 = (1.0f - cs) * 0.5f / a0; q->b1 = (1.0f - cs) / a0; q->b2 = q->b0;
+    q->a1 = -2.0f * cs / a0;         q->a2 = (1.0f - al) / a0;
+    q->z1 = q->z2 = 0.0f;
+}
+
+static inline float biquad(biquad_t *q, float x) {
+    float y = q->b0 * x + q->z1;
+    q->z1 = q->b1 * x - q->a1 * y + q->z2;
+    q->z2 = q->b2 * x - q->a2 * y;
+    return y;
+}
 
 /* Output soft limiter: exactly transparent below the knee, then a gentle
  * compression of the overshoot toward a ±1 ceiling. Unlike a blanket tanh it
@@ -122,34 +148,32 @@ typedef struct {
 typedef struct {
     int    active;
     int    note;            /* base MIDI note */
-    float  vel;             /* 0..1 */
-    int    gate;            /* key held */
+    float  vel;             /* 0..1 (unused: the JX-3P has no velocity) */
+    int    gate;            /* key (or HOLD pedal) down */
     uint32_t age;           /* for stealing */
 
     dco_t  d1, d2;          /* the two DCOs */
-    float  detune;          /* unison/drift offset in semitones */
+    float  detune;          /* unison spread, semitones */
 
-    /* envelope */
-    int    estage;          /* 0=atk 1=dcy 2=sus 3=rel 4=off */
+    /* CPU-rate state, refreshed every CTL_TICK samples from note-on */
+    int    tick_n;          /* samples until the next 10 ms refresh */
+    int    estage;          /* 0=atk 1=dcy 2=sus 3=rel 4=done */
     float  env;
-    float  gate_env;        /* de-clicked key gate for VCA Gate mode */
+    float  lfo_delay_t;     /* elapsed since note-on, for the LFO delay fade */
+    float  k_f1, k_f2;      /* DCO frequencies, Hz (counter reload) */
+    float  a_t;             /* VCF coefficient written to the S/H */
+    float  vca_t;           /* VCA CV written to the S/H */
 
-    /* LFO delay (the LFO itself is shared, like the JX's single CPU LFO) */
-    float  lfo_delay_t;     /* elapsed since note-on, for delay fade */
+    /* audio-rate state */
+    float  a;               /* VCF coefficient (lightly slewed toward a_t; <0 = unset) */
+    float  s[4];            /* VCF stage states (TPT integrators) */
+    float  vca1, vca2;      /* VCA CV after each of its two RC poles */
+    float  dcb_x1, dcb_y1;  /* DC blocker (the time-fixed pulse carries an offset) */
 
-    /* 4-pole ladder state */
-    float  f[4];
-    /* 1-pole HPF state */
-    float  hp_z;
-    /* DC blocker (the time-fixed pulse carries a large offset) */
-    float  dcb_x1, dcb_y1;
-
-    /* control-rate cache, refreshed every CTL samples */
-    float  k_f1, k_f2;      /* DCO frequencies, Hz */
-    float  k_g;             /* VCF integrator coefficient */
+    /* analog component tolerances, fixed per voice (scaled by Drift) */
+    float  tol_vcf, tol_vca;
 
     uint32_t rng;
-    float  drift_c, drift_f; /* slow drift for cutoff/pitch */
 } voice_t;
 
 /* ── instance ───────────────────────────────────────────────────────────── */
@@ -198,25 +222,35 @@ typedef struct {
     float volume;           /* master 0..1 */
     float drift;            /* 0..1 analog amount */
 
-    /* preset browser (placeholder until preset bank exists) */
     int   preset;
 
     /* performance state */
     float pitch_bend;       /* semitones */
     float mod_wheel;        /* 0..1 */
+    uint8_t key_down[128];  /* physical key state (for HOLD + mono memory) */
+    int   hold;             /* HOLD pedal (CC64) */
+    int   stack[16];        /* Mono/Unison held-note memory, newest last */
+    int   nstack;
 
-    /* the single shared LFO */
+    /* the single shared LFO, refreshed every CTL_TICK */
     float lfo_ph;
     float lfo_rnd;          /* sample & hold value for Random */
+    float lfo_val;
+    int   lfo_tick;
 
-    /* BBD chorus: one mono delay line, two modulated stereo taps */
+    /* DCO-1 and DCO-2 each run from their own ~6 MHz master oscillator (mTR10 /
+     * mTR11): all voices share each clock's pitch, and the two drift apart */
+    float clk_drift[2], clk_target[2];
+    int   clk_timer;
+
+    float hp_z;             /* the one HPF, after the voice mixer */
+
+    /* BBD chorus: shared pre-filter, two MN3009 channels swept in anti-phase */
     float cho_buf[CHORUS_MAXDL];
     int   cho_w;
     float cho_ph;
-    float cho_in_z;          /* BBD input band-limit */
-    float cho_lp_l, cho_lp_r;/* reconstruction LP per side */
-    float cho_env_in;        /* compander: compressor detector */
-    float cho_env_l, cho_env_r; /* compander: expander detectors */
+    biquad_t cho_pre[2];
+    biquad_t cho_post[2][2];
 
     uint32_t grng;
     int      idle_n;        /* samples since the last active voice */
@@ -224,22 +258,16 @@ typedef struct {
 
 /* ── defaults ───────────────────────────────────────────────────────────── */
 
+static void apply_preset(synth_t *s, int idx);
+
+/* Globals, then the voice itself = the Init preset (so a new instance, the
+ * Init trigger and the "Init" preset are the same sound). */
 static void set_defaults(synth_t *s) {
-    s->range1 = 1; s->wave1 = WV1_SAW;
-    s->range2 = 1; s->wave2 = WV2_SAW;
-    s->xmod = XM_OFF; s->tune2 = 0.0f; s->fine2 = 0.0f; s->src_mix = 0.5f;
-    s->lfo_pitch = 0.0f; s->env_pitch = 0.0f; s->pitch_pol = 0;
-    s->fm_lfo1 = s->fm_env1 = s->fm_lfo2 = s->fm_env2 = 0;
     s->octave = 2; /* 0 */
-    s->hpf = 0.0f; s->cutoff = 0.75f; s->resonance = 0.1f;
-    s->lfo_mod = 0.0f; s->env_mod = 0.4f; s->key_follow = 0.3f;
-    s->env_pol = 0; s->vca_mode = VCA_ENV;
-    s->attack = 0.02f; s->decay = 0.3f; s->sustain = 0.8f; s->release = 0.25f;
-    s->lfo_wave = LFO_TRI; s->lfo_rate = 0.35f; s->lfo_delay = 0.0f;
-    s->vca_level = 0.85f;
-    s->chorus = CHO_I; s->master_tune = 0.0f; s->bend_range = 2;
-    s->poly = POLY_6; s->volume = 0.85f; s->drift = 0.3f;
-    s->preset = 0; s->pitch_bend = 0.0f; s->mod_wheel = 0.0f;
+    s->master_tune = 0.0f; s->bend_range = 2;
+    s->volume = 0.85f; s->drift = 0.3f;
+    s->pitch_bend = 0.0f; s->mod_wheel = 0.0f;
+    apply_preset(s, 0);
 }
 
 /* ── lifecycle ──────────────────────────────────────────────────────────── */
@@ -248,13 +276,27 @@ static void *create_instance(const char *module_dir, const char *json_defaults) 
     (void)module_dir; (void)json_defaults;
     synth_t *s = calloc(1, sizeof(synth_t));
     if (!s) return NULL;
-    set_defaults(s);
     s->grng = 0x1234567u ^ (uint32_t)(uintptr_t)s;
     for (int i = 0; i < N_VOICES; i++) {
-        s->v[i].rng = 0x9e3779b9u * (i + 1) ^ (uint32_t)(uintptr_t)s;
-        s->v[i].drift_c = xf(&s->v[i].rng);
-        s->v[i].drift_f = xf(&s->v[i].rng);
+        voice_t *v = &s->v[i];
+        v->rng = 0x9e3779b9u * (i + 1) ^ (uint32_t)(uintptr_t)s;
+        v->tol_vcf = xf(&v->rng);
+        v->tol_vca = xf(&v->rng);
+        v->a = -1.0f;
     }
+    set_defaults(s);
+
+    /* Chorus filters from the service-notes part values. Each is two unity-gain
+     * Sallen-Key stages (22k/22k): 820p+680p -> 9.69 kHz Q 0.55, and
+     * 1800p+270p -> 10.38 kHz Q 1.29, i.e. a 4th-order Butterworth at ~10 kHz.
+     * Same values before the BBDs (TR2/TR1) and after each one (TR105/106). */
+    biquad_lp(&s->cho_pre[0], 9690.0f, 0.549f);
+    biquad_lp(&s->cho_pre[1], 10380.0f, 1.29f);
+    for (int c = 0; c < 2; c++) {
+        biquad_lp(&s->cho_post[c][0], 9690.0f, 0.549f);
+        biquad_lp(&s->cho_post[c][1], 10380.0f, 1.29f);
+    }
+    s->lfo_tick = 0;
     return s;
 }
 
@@ -267,43 +309,80 @@ static void voice_on(synth_t *s, voice_t *v, int note, float vel, float det) {
      * in. Give a voice starting from silence a random phase: without this, voices
      * struck together (chords, and above all Unison) start in phase and sum into
      * one coherent spike. Sounding voices keep their phase (no click). */
-    if (!v->active || v->env < 0.001f) {
-        if (!v->rng) v->rng = 0x2545F491u + note;
+    if (!v->active || v->vca2 < 0.001f) {
         dco_t *ds[2] = {&v->d1, &v->d2};
         for (int k = 0; k < 2; k++) {
             float ph = 0.5f + 0.5f * xf(&v->rng);
             ds[k]->c = ds[k]->r = ph;
             ds[k]->y1 = ds[k]->y2 = ds[k]->carry = 0.0f;
         }
+        v->a = -1.0f;                      /* VCF coefficient: take the first S/H value */
     }
     v->active = 1; v->gate = 1; v->note = note; v->vel = vel;
     v->detune = det;
-    v->estage = 0; /* attack (env keeps current level for legato-ish) */
+    v->estage = 0;                         /* attack from the current level */
     v->lfo_delay_t = 0.0f;
+    v->tick_n = 0;                         /* refresh the CVs on the next sample */
     v->age = ++s->age_counter;
-    if (!v->rng) v->rng = 0x2545F491u + note;
+}
+
+static void voice_release(voice_t *v) {
+    v->gate = 0;
+    if (v->estage < 3) v->estage = 3;
+}
+
+static void release_all(synth_t *s) {
+    for (int i = 0; i < N_VOICES; i++) if (s->v[i].active) voice_release(&s->v[i]);
+}
+
+/* ── Mono / Unison: last-note priority with memory ──────────────────────── */
+
+static void stack_remove(synth_t *s, int note) {
+    int j = 0;
+    for (int i = 0; i < s->nstack; i++) if (s->stack[i] != note) s->stack[j++] = s->stack[i];
+    s->nstack = j;
+}
+
+static void stack_push(synth_t *s, int note) {
+    stack_remove(s, note);
+    if (s->nstack == 16) { memmove(s->stack, s->stack + 1, 15 * sizeof(int)); s->nstack = 15; }
+    s->stack[s->nstack++] = note;
+}
+
+/* Play `note` on the mono voice (or all six for Unison). retrig = 0 returns to a
+ * still-held note without restarting the envelope. */
+static void mono_play(synth_t *s, int note, int retrig) {
+    int n = (s->poly == POLY_UNISON) ? N_VOICES : 1;
+    for (int i = 0; i < n; i++) {
+        voice_t *v = &s->v[i];
+        float det = (s->poly == POLY_UNISON) ? (i - (N_VOICES - 1) * 0.5f) * 0.12f : 0.0f;
+        if (retrig || !v->active || !v->gate) voice_on(s, v, note, 1.0f, det);
+        else { v->note = note; v->tick_n = 0; }
+    }
+}
+
+/* Changing the voice mode: release everything and forget held notes. */
+static void set_poly(synth_t *s, int poly) {
+    if (s->poly == poly) return;
+    release_all(s);
+    s->nstack = 0;
+    s->poly = poly;
 }
 
 static void note_on(synth_t *s, int note, float vel) {
-    if (s->poly == POLY_MONO) {
-        voice_on(s, &s->v[0], note, vel, 0.0f);
-        return;
-    }
-    if (s->poly == POLY_UNISON) {
-        for (int i = 0; i < N_VOICES; i++) {
-            float det = (i - (N_VOICES - 1) * 0.5f) * 0.12f; /* spread */
-            voice_on(s, &s->v[i], note, vel, det);
-        }
+    s->key_down[note] = 1;
+    if (s->poly != POLY_6) {
+        stack_push(s, note);
+        mono_play(s, note, 1);
         return;
     }
     /* POLY_6 allocation, in priority order:
      *  1. a voice already holding this note  -> retrigger it (so a duplicate
-     *     note-on, e.g. from two MIDI sources, can't consume two voices — the
-     *     cause of the "only 3-voice" halving),
+     *     note-on, e.g. from two MIDI sources, can't consume two voices),
      *  2. a free voice,
      *  3. the quietest RELEASED voice (gate up — a fading tail, never a held
-     *     note; the old oldest-first rule cut held notes while tails kept
-     *     their slots, which felt like 3-voice polyphony),
+     *     note; an oldest-first rule cut held notes while tails kept their
+     *     slots, which felt like 3-voice polyphony),
      *  4. the oldest voice overall. */
     int idx = -1;
     for (int i = 0; i < N_VOICES; i++)
@@ -314,7 +393,7 @@ static void note_on(synth_t *s, int note, float vel) {
     if (idx < 0) {
         float quietest = 2.0f;
         for (int i = 0; i < N_VOICES; i++)
-            if (!s->v[i].gate && s->v[i].env < quietest) { quietest = s->v[i].env; idx = i; }
+            if (!s->v[i].gate && s->v[i].vca2 < quietest) { quietest = s->v[i].vca2; idx = i; }
     }
     if (idx < 0) {
         uint32_t best = 0xffffffffu;
@@ -325,12 +404,35 @@ static void note_on(synth_t *s, int note, float vel) {
 }
 
 static void note_off(synth_t *s, int note) {
-    for (int i = 0; i < N_VOICES; i++) {
-        if (s->v[i].active && s->v[i].note == note && s->v[i].gate) {
-            s->v[i].gate = 0;
-            s->v[i].estage = 3; /* release */
+    s->key_down[note] = 0;
+    if (s->hold) return;                   /* HOLD keeps it sounding until pedal-up */
+    if (s->poly != POLY_6) {
+        int was_top = s->nstack > 0 && s->stack[s->nstack - 1] == note;
+        stack_remove(s, note);
+        if (was_top) {
+            if (s->nstack > 0) mono_play(s, s->stack[s->nstack - 1], 0);
+            else release_all(s);
         }
+        return;
     }
+    for (int i = 0; i < N_VOICES; i++)
+        if (s->v[i].active && s->v[i].gate && s->v[i].note == note) voice_release(&s->v[i]);
+}
+
+/* HOLD pedal up: release whatever is no longer physically held. */
+static void hold_up(synth_t *s) {
+    s->hold = 0;
+    if (s->poly != POLY_6) {
+        int j = 0;
+        for (int i = 0; i < s->nstack; i++)
+            if (s->key_down[s->stack[i]]) s->stack[j++] = s->stack[i];
+        s->nstack = j;
+        if (s->nstack == 0) release_all(s);
+        else if (s->v[0].note != s->stack[s->nstack - 1]) mono_play(s, s->stack[s->nstack - 1], 0);
+        return;
+    }
+    for (int i = 0; i < N_VOICES; i++)
+        if (s->v[i].active && s->v[i].gate && !s->key_down[s->v[i].note]) voice_release(&s->v[i]);
 }
 
 /* ── MIDI ───────────────────────────────────────────────────────────────── */
@@ -339,7 +441,7 @@ static void on_midi(void *instance, const uint8_t *msg, int len, int source) {
     (void)source;
     synth_t *s = (synth_t *)instance;
     if (len < 2) return;
-    uint8_t st = msg[0] & 0xF0, d1 = msg[1], d2 = (len > 2) ? msg[2] : 0;
+    uint8_t st = msg[0] & 0xF0, d1 = msg[1] & 0x7F, d2 = (len > 2) ? (msg[2] & 0x7F) : 0;
 
     if (st == 0x90 && d2 > 0)           note_on(s, d1, d2 / 127.0f);
     else if (st == 0x80 || (st == 0x90 && d2 == 0)) note_off(s, d1);
@@ -347,8 +449,13 @@ static void on_midi(void *instance, const uint8_t *msg, int len, int source) {
         int bend = (d2 << 7) | d1;
         s->pitch_bend = (bend - 8192) / 8192.0f * (float)s->bend_range;
     } else if (st == 0xB0 && d1 == 1)   s->mod_wheel = d2 / 127.0f;
-    else if (st == 0xB0 && (d1 == 120 || d1 == 123)) {
-        for (int i = 0; i < N_VOICES; i++) { s->v[i].gate = 0; s->v[i].estage = 3; }
+    else if (st == 0xB0 && d1 == 64) {  /* HOLD pedal (the JX-3P has a HOLD jack) */
+        if (d2 >= 64) s->hold = 1;
+        else if (s->hold) hold_up(s);
+    } else if (st == 0xB0 && (d1 == 120 || d1 == 123)) {
+        memset(s->key_down, 0, sizeof s->key_down);
+        s->hold = 0; s->nstack = 0;
+        release_all(s);
     }
 }
 
@@ -475,128 +582,162 @@ static inline float dco_tick(dco_t *d, float dt, int shape, float w,
     return out;
 }
 
-/* ── DSP: IR3109-style OTA 4-pole low-pass ─────────────────────────────────
- * The JX-3P VCF (mIC102 = IR3109) is four cascaded OTA integrators (-24 dB/oct)
- * with resonance fed back around all four stages (TR103/104 bidirectional),
- * reaching gentle self-oscillation near maximum. Clean-room model: a nonlinear
- * ladder with per-stage tanh saturation (OTA soft limiting) and a one-pole
- * exp-coefficient integrator for accurate, stable cutoff tracking. */
-static inline float ladder_g(float cutoff_hz) {
+/* ── DSP: IR3109 VCF ────────────────────────────────────────────────────────
+ * Service notes + main-board schematic: four OTA integrators in IC102 (IR3109),
+ * 330 pF each, fed through 68k/560 dividers so the stages run near-linear. The
+ * output (pin 15) is fed back through the TR103/TR104 differential pair (the
+ * resonance VCA, RESO CV) into the IC103 input summer. There is no passband
+ * compensation, so the bass thins as resonance rises, as on other Roland OTA
+ * filters.
+ *
+ * Model: four TPT one-pole stages with the feedback solved implicitly (zero-delay),
+ * so cutoff and resonance stay true across the whole range (a one-sample feedback
+ * delay detunes the peak and pushes the loop unstable at high cutoffs), with the
+ * differential pair's tanh in the feedback path limiting resonance and
+ * self-oscillation. */
+static inline float vcf_coef(float cutoff_hz) {
     float fc = clampf(cutoff_hz, 10.0f, SAMPLE_RATE * 0.45f);
-    return 1.0f - expf(-TWO_PI * fc / SAMPLE_RATE);       /* 0..1, always stable */
+    float g = tanf(PI_F * fc / SAMPLE_RATE);           /* bilinear prewarp */
+    return g / (1.0f + g);
 }
 
-static inline float ladder(voice_t *v, float in, float g, float res) {
-    float k  = res * 4.2f;                                 /* feedback to self-osc */
-    float makeup = 1.0f + 0.35f * k;                       /* keep passband level up */
-
-    float x  = ftanh(in * FILT_DRIVE * makeup - k * v->f[3]); /* input OTA limiting */
-    float t0 = ftanh(v->f[0]), t1 = ftanh(v->f[1]);
-    float t2 = ftanh(v->f[2]), t3 = ftanh(v->f[3]);
-    v->f[0] += g * (x  - t0);
-    v->f[1] += g * (t0 - t1);
-    v->f[2] += g * (t1 - t2);
-    v->f[3] += g * (t2 - t3);
-    return v->f[3] * (1.0f / FILT_DRIVE);
+static inline float vcf(voice_t *v, float x, float k) {
+    float a = v->a, b = 1.0f - a, a2 = a * a, a4 = a2 * a2;
+    /* linear zero-delay solve for the output, given the stage states */
+    float S  = b * (a2 * a * v->s[0] + a2 * v->s[1] + a * v->s[2] + v->s[3]);
+    float y4 = (a4 * x + S) / (1.0f + k * a4);
+    /* resonance through the differential pair */
+    float u = x - k * FB_SAT * ftanh(y4 * (1.0f / FB_SAT));
+    for (int i = 0; i < 4; i++) {
+        float d = (u - v->s[i]) * a;
+        float y = d + v->s[i];
+        v->s[i] = y + d;
+        u = y;
+    }
+    return u;
 }
 
 /* ── render ─────────────────────────────────────────────────────────────── */
 
+/* Drift: the two master oscillators wander slowly and independently. */
+static void drift_update(synth_t *s, int frames) {
+    s->clk_timer -= frames;
+    if (s->clk_timer <= 0) {
+        s->clk_timer = (int)(SAMPLE_RATE * (2.0f + 2.0f * (0.5f + 0.5f * xf(&s->grng))));
+        s->clk_target[0] = xf(&s->grng);
+        s->clk_target[1] = xf(&s->grng);
+    }
+    const float c = 1.0f - expf(-(float)frames / (SAMPLE_RATE * 4.0f));   /* ~4 s glide */
+    s->clk_drift[0] += c * (s->clk_target[0] - s->clk_drift[0]);
+    s->clk_drift[1] += c * (s->clk_target[1] - s->clk_drift[1]);
+}
+
 static void render_block(void *instance, int16_t *out_lr, int frames) {
     synth_t *s = (synth_t *)instance;
 
-    const float atk = time_knob(s->attack, 4.0f);
-    const float dcy = time_knob(s->decay, 4.0f);
-    const float rel = time_knob(s->release, 8.0f);
-    const float sus = s->sustain;
-    const float lfo_hz = 0.05f * powf(600.0f, s->lfo_rate); /* 0.05 .. ~30 Hz */
-    const float lfo_delay_s = time_knob(s->lfo_delay, 3.0f);
-    const float mtune = s->master_tune * 0.01f;             /* cents -> semis */
-    const float oct = (s->octave - 2) * 12.0f;
-    const float hp_g = clampf(20.0f * powf(200.0f, s->hpf) / SAMPLE_RATE, 0.0f, 0.45f);
+    drift_update(s, frames);               /* the master clocks wander even in silence */
 
-    /* Idle: once no voice has sounded for longer than the chorus tail, skip all
-     * DSP (an empty slot then costs almost nothing). */
+    /* Idle: once no voice has sounded for longer than every tail, skip all DSP
+     * (an empty slot then costs almost nothing). */
     int any = 0;
     for (int i = 0; i < N_VOICES; i++) any |= s->v[i].active;
     if (!any) {
-        if (s->idle_n > 3 * CHORUS_MAXDL) { memset(out_lr, 0, sizeof(int16_t) * 2 * frames); return; }
+        if (s->idle_n > IDLE_SAMPLES) { memset(out_lr, 0, sizeof(int16_t) * 2 * frames); return; }
         s->idle_n += frames;
     } else {
         s->idle_n = 0;
     }
 
+    /* per-block constants for the 10 ms CPU loop */
+    const float atk = time_knob(s->attack, 4.0f);
+    const float kd  = expf(-CTL_DT * 3.0f / time_knob(s->decay, 4.0f));    /* tau = T/3 */
+    const float kr  = expf(-CTL_DT * 3.0f / time_knob(s->release, 8.0f));
+    const float sus = s->sustain;
+    const float lfo_hz = 0.05f * powf(600.0f, s->lfo_rate);                /* 0.05 .. ~30 Hz */
+    const float lfo_delay_s = time_knob(s->lfo_delay, 3.0f);
+    const float mtune = s->master_tune * 0.01f;                            /* cents -> semis */
+    const float oct = (s->octave - 2) * 12.0f;
+    const float drift_st = s->drift * 0.06f;                               /* ≤ ±6 cents */
+    /* audio-rate constants */
+    const float k = s->resonance * 4.2f;                                   /* self-osc above 4 */
+    const float hp_g = 1.0f - expf(-TWO_PI * 20.0f * powf(200.0f, s->hpf) / SAMPLE_RATE);
+    /* Mono can't stack, so it is lifted to sit with played chords; Unison stacks
+     * six voices on one note, so it is pulled down. */
+    const float mode_gain = (s->poly == POLY_MONO) ? 1.6f : (s->poly == POLY_UNISON) ? 0.85f : 1.0f;
+    const float out_gain = s->vca_level * 1.1f * mode_gain;
+    const float cho_rate = (s->chorus == CHO_II) ? 0.5f : 0.25f;          /* Hz */
+
     for (int n = 0; n < frames; n++) {
+        /* ---- the shared LFO, refreshed by the CPU every 10 ms ---- */
+        if (--s->lfo_tick <= 0) {
+            s->lfo_tick = CTL_TICK;
+            s->lfo_ph += lfo_hz * CTL_DT;
+            if (s->lfo_ph >= 1.0f) {
+                s->lfo_ph -= floorf(s->lfo_ph);
+                s->lfo_rnd = xf(&s->grng);              /* S&H on each cycle */
+            }
+            switch (s->lfo_wave) {
+                case LFO_SQUARE: s->lfo_val = s->lfo_ph < 0.5f ? 1.0f : -1.0f; break;
+                case LFO_RANDOM: s->lfo_val = s->lfo_rnd; break;
+                default: s->lfo_val = 2.0f * fabsf(2.0f * s->lfo_ph - 1.0f) - 1.0f; /* tri */
+            }
+        }
+
         float mix = 0.0f;
-
-        /* ---- the shared LFO (one CPU-generated LFO on the JX-3P) ---- */
-        s->lfo_ph += lfo_hz / SAMPLE_RATE;
-        if (s->lfo_ph >= 1.0f) {
-            s->lfo_ph -= 1.0f;
-            s->lfo_rnd = xf(&s->grng);              /* S&H on each cycle */
-        }
-        float lfo_g;
-        switch (s->lfo_wave) {
-            case LFO_SQUARE: lfo_g = s->lfo_ph < 0.5f ? 1.0f : -1.0f; break;
-            case LFO_RANDOM: lfo_g = s->lfo_rnd; break;
-            default: lfo_g = 2.0f * fabsf(2.0f * s->lfo_ph - 1.0f) - 1.0f; /* tri */
-        }
-
         for (int i = 0; i < N_VOICES; i++) {
             voice_t *v = &s->v[i];
             if (!v->active) continue;
 
-            /* LFO delay: each voice fades the shared LFO in from its own note-on */
-            v->lfo_delay_t += 1.0f / SAMPLE_RATE;
-            float lfo_env = (lfo_delay_s > 0.001f)
-                          ? clampf(v->lfo_delay_t / lfo_delay_s, 0.0f, 1.0f) : 1.0f;
-            float lfo = lfo_g * lfo_env;
+            /* ---- CPU loop: envelope, LFO delay, and every CV, each 10 ms ----
+             * (per voice from its note-on, so note timing isn't quantised) */
+            if (--v->tick_n <= 0) {
+                v->tick_n = CTL_TICK;
 
-            /* ---- envelope ---- */
-            switch (v->estage) {
-                case 0: v->env += (1.0f) / (atk * SAMPLE_RATE);
-                        if (v->env >= 1.0f) { v->env = 1.0f; v->estage = 1; } break;
-                case 1: v->env += (sus - 1.0f) / (dcy * SAMPLE_RATE);
-                        if (v->env <= sus) { v->env = sus; v->estage = 2; } break;
-                case 2: v->env = sus; break;
-                case 3: v->env += (0.0f - v->env) / (rel * SAMPLE_RATE);
-                        if (v->env <= 0.0001f) { v->env = 0.0f; v->active = 0; v->estage = 4; } break;
-                default: break;
-            }
-            float envu = v->env;                 /* 0..1 */
+                switch (v->estage) {
+                    case 0: v->env += CTL_DT / atk;                    /* linear attack */
+                            if (v->env >= 1.0f) { v->env = 1.0f; v->estage = 1; } break;
+                    case 1: v->env = sus + (v->env - sus) * kd;         /* exponential decay */
+                            if (fabsf(v->env - sus) < 0.001f) { v->env = sus; v->estage = 2; } break;
+                    case 2: v->env = sus; break;
+                    case 3: v->env *= kr;                               /* exponential release */
+                            if (v->env < 0.001f) { v->env = 0.0f; v->estage = 4; } break;
+                    default: v->env = 0.0f; break;
+                }
+                float env = v->env;
 
-            /* drift (slow walk) */
-            v->drift_c += (xf(&v->rng) - v->drift_c) * 0.00002f;
-            v->drift_f += (xf(&v->rng) - v->drift_f) * 0.00001f;
-            float dpitch = v->drift_f * s->drift * 0.08f;    /* small, DCO is stable */
+                v->lfo_delay_t += CTL_DT;
+                float lfo = s->lfo_val * ((lfo_delay_s > 0.001f)
+                          ? clampf(v->lfo_delay_t / lfo_delay_s, 0.0f, 1.0f) : 1.0f);
 
-            /* ---- pitch ---- */
-            /* mod wheel = performance vibrato on both DCOs (up to ±0.5 st) */
-            float base = v->note + s->pitch_bend + mtune + oct + v->detune + dpitch
-                       + s->mod_wheel * 0.5f * lfo;
-            /* panel depths use a squared curve: fine control low, big sweeps high */
-            float pit_lfo = s->lfo_pitch * s->lfo_pitch * 12.0f * lfo;               /* ≤ ±12 st */
-            float pit_env = s->env_pitch * s->env_pitch * 24.0f
-                          * (s->pitch_pol ? -envu : envu);                           /* ≤ 24 st */
-
-            /* ---- control rate: pitch -> Hz and cutoff -> coefficient every CTL
-             * samples (the JX's CPU refreshed these CVs only every ~10 ms) ---- */
-            if ((n & (CTL - 1)) == 0) {
-                float n1 = base + RANGE_OCT[s->range1]
+                /* DCO CV = KCV + LFO + ADSR + BENDER (+ each bank's master clock) */
+                float base = v->note + s->pitch_bend + mtune + oct + v->detune
+                           + s->mod_wheel * 0.5f * lfo;                 /* wheel vibrato ≤ ±0.5 st */
+                float pit_lfo = s->lfo_pitch * s->lfo_pitch * 12.0f * lfo;           /* ≤ ±12 st */
+                float pit_env = s->env_pitch * s->env_pitch * 24.0f
+                              * (s->pitch_pol ? -env : env);                         /* ≤ 24 st */
+                float n1 = base + RANGE_OCT[s->range1] + s->clk_drift[0] * drift_st
                          + (s->fm_lfo1 ? pit_lfo : 0.0f) + (s->fm_env1 ? pit_env : 0.0f);
                 float n2 = base + RANGE_OCT[s->range2] + s->tune2 + s->fine2 * 0.01f
+                         + s->clk_drift[1] * drift_st
                          + (s->fm_lfo2 ? pit_lfo : 0.0f) + (s->fm_env2 ? pit_env : 0.0f);
                 const float fmax = SAMPLE_RATE * 0.45f;
                 v->k_f1 = clampf(note_to_freq(n1), 1.0f, fmax);
                 v->k_f2 = clampf(note_to_freq(n2), 1.0f, fmax);
 
-                float kf = s->key_follow * (v->note - 60) / 60.0f;
+                /* VCF CV = KCV + CUTOFF + LFO + ADSR. Pitch Follow 100% = 1:1
+                 * (the cutoff law spans LOG2_1000 octaves per unit). */
+                float kf = s->key_follow * (v->note + oct - 60.0f) / (12.0f * LOG2_1000);
                 float cut = clampf(s->cutoff + kf
-                            + s->env_mod * (s->env_pol ? -envu : envu)
+                            + s->env_mod * (s->env_pol ? -env : env)
                             + s->lfo_mod * lfo
-                            + v->drift_c * s->drift * 0.05f, 0.0f, 1.0f);
-                v->k_g = ladder_g(20.0f * powf(1000.0f, cut));   /* 20 Hz .. 20 kHz */
+                            + v->tol_vcf * s->drift * 0.012f, 0.0f, 1.0f);
+                v->a_t = vcf_coef(20.0f * powf(1000.0f, cut));          /* 20 Hz .. 20 kHz */
+                if (v->a < 0.0f) v->a = v->a_t;
+
+                /* VCA CV = ADSR (or the key gate in Gate mode) */
+                v->vca_t = (s->vca_mode == VCA_GATE) ? (v->gate ? 1.0f : 0.0f) : env;
             }
+
             float f1 = v->k_f1, f2 = v->k_f2;
             float dt1 = f1 / SAMPLE_RATE, dt2 = f2 / SAMPLE_RATE;
 
@@ -623,94 +764,67 @@ static void render_block(void *instance, int16_t *out_lr, int frames) {
                 o2 = dco_tick(&v->d2, dt2, sh2, w2, ext, !metal);
             }
 
+            /* BAL (source mix) */
             float src = lerpf(o1, o2, s->src_mix);
             /* DC blocker (removes pulse/noise offsets; keeps the DAC AC-coupled) */
             float dcb = src - v->dcb_x1 + 0.9995f * v->dcb_y1;
             v->dcb_x1 = src; v->dcb_y1 = dcb; src = dcb;
 
-            /* ---- VCF ---- */
-            float filt = ladder(v, src, v->k_g, s->resonance);
+            /* ---- VCF (coefficient lightly slewed from its 10 ms S/H steps) ---- */
+            v->a += 0.0224f * (v->a_t - v->a);                 /* ~1 ms */
+            float filt = vcf(v, src, k);
 
-            /* non-resonant HPF (one-pole, up to ~4 kHz) */
-            if (s->hpf > 0.001f) {
-                v->hp_z += hp_g * (filt - v->hp_z);
-                filt = filt - v->hp_z;
-            }
+            /* ---- VCA: CV through its two 2.2 ms RC poles ---- */
+            v->vca1 += VCA_RC_COEF * (v->vca_t - v->vca1);
+            v->vca2 += VCA_RC_COEF * (v->vca1 - v->vca2);
+            mix += filt * v->vca2 * (1.0f + v->tol_vca * s->drift * 0.06f);
 
-            /* ---- VCA ----
-             * Gate mode follows the key (organ-style) through a ~2 ms de-click;
-             * previously it stayed fully open until the hidden envelope's release
-             * finished and then cut off — a pop on every note-off. */
-            v->gate_env += 0.0113f * ((v->gate ? 1.0f : 0.0f) - v->gate_env);
-            float amp = envu;
-            if (s->vca_mode == VCA_GATE) {
-                amp = v->gate_env;
-                if (!v->gate && v->gate_env < 0.0001f) { v->active = 0; v->estage = 4; }
+            /* voice done once its envelope (or gate) has closed and the VCA settled */
+            int closed = (s->vca_mode == VCA_GATE) ? !v->gate : (v->estage == 4);
+            if (closed && v->vca1 < 1e-5f && v->vca2 < 1e-5f) {
+                v->active = 0; v->vca1 = v->vca2 = 0.0f;
             }
-            /* the JX-3P keyboard has no velocity: amplitude is the envelope alone */
-            mix += filt * amp;
         }
 
-        /* Fixed per-voice gain; the soft limiter (not a blanket tanh) absorbs
-         * dense-chord stacking without rounding normal levels. Preset levels are
-         * normalised so a 4-note chord / a mono note peaks around -3..-5 dBFS. */
-        /* Mono can't stack, so it is lifted to sit with played chords; Unison
-         * stacks six voices on one note, so it is pulled down. */
-        float mode_gain = (s->poly == POLY_MONO) ? 1.6f : (s->poly == POLY_UNISON) ? 0.85f : 1.0f;
-        mix *= s->vca_level * 0.5f * mode_gain;
+        mix *= out_gain;
 
-        /* ---- global BBD stereo chorus ----
-         * Roland BBD-chorus model: the input is band-limited (BBD bandwidth),
-         * written to a mono delay line, and read by two taps swept by a TRIANGLE
-         * LFO in quadrature. One wet side is phase-inverted for a wide image, and
-         * a reconstruction LP rolls off the BBD clock/high end. Mode I is the
-         * authentic single JX mode; Mode II is a deeper/faster variant. */
+        /* ---- the one HPF, on the mixed voices (first order) ---- */
+        s->hp_z += hp_g * (mix - s->hp_z);
+        if (fabsf(s->hp_z) < 1e-20f) s->hp_z = 0.0f;           /* denormal guard */
+        mix -= s->hp_z;
+
+        /* ---- BBD chorus (service notes, main board) ----
+         * Shared 4-pole pre-filter -> two MN3009 BBDs (CHANNEL 1 / 2), whose
+         * MN3101 clocks are swept by one triangle LFO (IC2) and its inverse
+         * (IC1): the two delays move in anti-phase. Each BBD has its own 4-pole
+         * post-filter. Channel 1 -> left, channel 2 -> right, each added to the
+         * dry signal. The BBD path always runs, so switching it on doesn't click. */
+        float x = biquad(&s->cho_pre[1], biquad(&s->cho_pre[0], mix));
+        s->cho_buf[s->cho_w] = 2.0f * ftanh(0.5f * x)          /* BBD headroom */
+                             + 0.00008f * xf(&s->grng);         /* MN3009 noise floor */
+
+        s->cho_ph += cho_rate / SAMPLE_RATE;
+        if (s->cho_ph >= 1.0f) s->cho_ph -= 1.0f;
+        float tri = 2.0f * fabsf(2.0f * s->cho_ph - 1.0f) - 1.0f;          /* -1..1 */
+
+        /* The sweep drives each clock VCO linearly; an MN3009 (256 stages) delays
+         * 256 / (2 f_clk), so the delay curve is 1/(triangle): ~1.66 .. 5.35 ms. */
+        float wet[2];
+        for (int c = 0; c < 2; c++) {
+            float fclk = 50500.0f + 26600.0f * (c ? -tri : tri);
+            float d = (SAMPLE_RATE * 128.0f) / fclk;                        /* samples */
+            float rp = (float)s->cho_w - d;
+            if (rp < 0.0f) rp += CHORUS_MAXDL;
+            int ip = (int)rp; float fp = rp - ip;
+            float tap = lerpf(s->cho_buf[ip], s->cho_buf[(ip + 1) & (CHORUS_MAXDL - 1)], fp);
+            wet[c] = biquad(&s->cho_post[c][1], biquad(&s->cho_post[c][0], tap));
+        }
+        s->cho_w = (s->cho_w + 1) & (CHORUS_MAXDL - 1);
+
         float l = mix, r = mix;
         if (s->chorus != CHO_OFF) {
-            const float base  = 265.0f;                                   /* ~6 ms */
-            float rate  = (s->chorus == CHO_II) ? 0.82f : 0.50f;          /* Hz */
-            float depth = (s->chorus == CHO_II) ? 150.0f : 70.0f;         /* samples */
-
-            /* BBD input band-limit (~7 kHz one-pole) */
-            s->cho_in_z += 0.63f * (mix - s->cho_in_z);
-
-            /* Compander (NE570-style 2:1): compress into the BBD, expand after.
-             * The detectors' attack/release mismatch gives the faint breathing,
-             * and BBD hiss added inside the loop rides on the signal. */
-            float ax = fabsf(s->cho_in_z);
-            s->cho_env_in += (ax > s->cho_env_in ? 0.0045f : 0.00038f) * (ax - s->cho_env_in);
-            float comp = 0.5f / sqrtf(s->cho_env_in + 0.001f);
-            s->cho_buf[s->cho_w] = tanhf(s->cho_in_z * comp)       /* BBD headroom */
-                                 + 0.0008f * xf(&s->grng);          /* BBD hiss    */
-
-            s->cho_ph += rate / SAMPLE_RATE;
-            if (s->cho_ph >= 1.0f) s->cho_ph -= 1.0f;
-            float p2 = s->cho_ph + 0.25f; if (p2 >= 1.0f) p2 -= 1.0f;
-            float triL = 2.0f * fabsf(2.0f * s->cho_ph - 1.0f) - 1.0f;    /* -1..1 */
-            float triR = 2.0f * fabsf(2.0f * p2 - 1.0f) - 1.0f;
-
-            float dL = base + depth * (triL * 0.5f + 0.5f);
-            float dR = base + depth * (triR * 0.5f + 0.5f);
-            float rl = s->cho_w - dL; while (rl < 0) rl += CHORUS_MAXDL;
-            float rr = s->cho_w - dR; while (rr < 0) rr += CHORUS_MAXDL;
-            int il = (int)rl; float fl = rl - il;
-            int ir = (int)rr; float fr = rr - ir;
-            float wl = lerpf(s->cho_buf[il], s->cho_buf[(il + 1) % CHORUS_MAXDL], fl);
-            float wr = lerpf(s->cho_buf[ir], s->cho_buf[(ir + 1) % CHORUS_MAXDL], fr);
-            /* reconstruction LP */
-            s->cho_lp_l += 0.63f * (wl - s->cho_lp_l);
-            s->cho_lp_r += 0.63f * (wr - s->cho_lp_r);
-            s->cho_w = (s->cho_w + 1) % CHORUS_MAXDL;
-
-            /* expanders (gain = 4 * detected level undoes the 2:1 compression) */
-            float al = fabsf(s->cho_lp_l), ar = fabsf(s->cho_lp_r);
-            s->cho_env_l += (al > s->cho_env_l ? 0.0045f : 0.00038f) * (al - s->cho_env_l);
-            s->cho_env_r += (ar > s->cho_env_r ? 0.0045f : 0.00038f) * (ar - s->cho_env_r);
-            float wetL = s->cho_lp_l * 4.0f * s->cho_env_l;
-            float wetR = s->cho_lp_r * 4.0f * s->cho_env_r;
-
-            l = mix * 0.6f + wetL * 0.6f;
-            r = mix * 0.6f - wetR * 0.6f;          /* invert wet R for width */
+            l = mix * 0.6f + wet[0] * 0.6f;
+            r = mix * 0.6f + wet[1] * 0.6f;
         }
 
         /* output stage: transparent soft limiter + hard-clamp guard */
@@ -774,46 +888,46 @@ typedef struct {
 
 static const preset_t PRESETS[] = {
 /*  name             r1  w1  r2  w2  xm        tune fine  mix   lfoP envP pp fl1 fe1 fl2 fe2  hpf  cut  res  lfoM envM kf   ep vca      A    D    S    R    lw         lrate ldel lvl   cho     poly */
- {"Init",           R8, WS, R8, WS, XM_OFF,   0,   0,  .50f, 0,   0,   0, 0, 0, 0, 0,  0,  .75f,.10f, 0,  .40f,.30f, 0, VCA_ENV, .02f,.30f,.80f,.25f, LFO_TRI,   .35f, 0,  1.00f, CHO_I,  POLY_6},
+ {"Init",           R8, WS, R8, WS, XM_OFF,   0,   0,  .50f, 0,   0,   0, 0, 0, 0, 0,  0,  .75f,.10f, 0,  .40f,0.60f, 0, VCA_ENV, .02f,.30f,.80f,0.37f, LFO_TRI,   .35f, 0,  0.49f, CHO_I,  POLY_6},
  /* pads & strings */
- {"JX Strings",     R8, WS, R8, WS, XM_OFF,   0,   7,  .50f,.11f, 0,   0, 1, 0, 1, 0,  .10f,.55f,.05f, 0,  .15f,.30f, 0, VCA_ENV, .55f,.60f,.85f,.70f, LFO_TRI,   .45f,.50f,1.00f, CHO_I,  POLY_6},
- {"Silk Pad",       R8, WS, R4, WQ, XM_OFF,   0,   5,  .35f, 0,   0,   0, 0, 0, 0, 0,  0,  .50f,.15f,.05f,.20f,.30f, 0, VCA_ENV, .65f,.70f,.80f,.80f, LFO_TRI,   .30f, 0,  0.85f, CHO_II, POLY_6},
- {"Glass Pad",      R8, WP, R4, WS, XM_OFF,   0,   4,  .50f, 0,   0,   0, 0, 0, 0, 0,  .25f,.60f,.25f, 0,  .10f,.30f, 0, VCA_ENV, .60f,.60f,.80f,.80f, LFO_TRI,   .35f, 0,  1.00f, CHO_I,  POLY_6},
- {"Warm Choir",     R8, WQ, R8, WQ, XM_OFF,   0,  -8,  .50f,.10f, 0,   0, 1, 0, 1, 0,  .15f,.45f,.20f, 0,  .10f,.30f, 0, VCA_ENV, .70f,.60f,.90f,.75f, LFO_TRI,   .45f,.60f,0.61f, CHO_II, POLY_6},
- {"Slow Sweep",     R8, WS, R8, WS, XM_OFF,   0,   6,  .50f, 0,   0,   0, 0, 0, 0, 0,  0,  .30f,.45f, 0,  .45f,.30f, 0, VCA_ENV, .85f,.90f,.40f,.85f, LFO_TRI,   .35f, 0,  1.00f, CHO_I,  POLY_6},
- {"Space Drift",    R8, WQ, R4, WS, XM_OFF,   0,   9,  .45f,.20f, 0,   0, 1, 0, 0, 0,  .30f,.50f,.30f,.08f,.10f,.30f, 0, VCA_ENV, .90f,.80f,.80f,.90f, LFO_TRI,   .25f,.40f,0.77f, CHO_II, POLY_6},
+ {"JX Strings",     R8, WS, R8, WS, XM_OFF,   0,   7,  .50f,.11f, 0,   0, 1, 0, 1, 0,  .10f,.55f,.05f, 0,  .15f,0.60f, 0, VCA_ENV, .55f,.60f,.85f,0.82f, LFO_TRI,   .45f,.50f,0.44f, CHO_I,  POLY_6},
+ {"Silk Pad",       R8, WS, R4, WQ, XM_OFF,   0,   5,  .35f, 0,   0,   0, 0, 0, 0, 0,  0,  .50f,.15f,.05f,.20f,0.60f, 0, VCA_ENV, .65f,.70f,.80f,0.92f, LFO_TRI,   .30f, 0,  0.45f, CHO_II, POLY_6},
+ {"Glass Pad",      R8, WP, R4, WS, XM_OFF,   0,   4,  .50f, 0,   0,   0, 0, 0, 0, 0,  .25f,.60f,.25f, 0,  .10f,0.60f, 0, VCA_ENV, .60f,.60f,.80f,0.92f, LFO_TRI,   .35f, 0,  0.96f, CHO_I,  POLY_6},
+ {"Warm Choir",     R8, WQ, R8, WQ, XM_OFF,   0,  -8,  .50f,.10f, 0,   0, 1, 0, 1, 0,  .15f,.45f,.20f, 0,  .10f,0.60f, 0, VCA_ENV, .70f,.60f,.90f,0.87f, LFO_TRI,   .45f,.60f,0.32f, CHO_II, POLY_6},
+ {"Slow Sweep",     R8, WS, R8, WS, XM_OFF,   0,   6,  .50f, 0,   0,   0, 0, 0, 0, 0,  0,  .30f,.45f, 0,  .45f,0.60f, 0, VCA_ENV, .85f,.90f,.40f,0.97f, LFO_TRI,   .35f, 0,  0.90f, CHO_I,  POLY_6},
+ {"Space Drift",    R8, WQ, R4, WS, XM_OFF,   0,   9,  .45f,.20f, 0,   0, 1, 0, 0, 0,  .30f,.50f,.30f,.08f,.10f,0.60f, 0, VCA_ENV, .90f,.80f,.80f,1.00f, LFO_TRI,   .25f,.40f,0.64f, CHO_II, POLY_6},
  /* brass */
- {"Poly Brass",     R8, WS, R8, WS, XM_OFF,   0,   6,  .50f, 0,   0,   0, 0, 0, 0, 0,  0,  .42f,.10f, 0,  .40f,.40f, 0, VCA_ENV, .50f,.50f,.70f,.40f, LFO_TRI,   .45f,.50f,1.00f, CHO_I,  POLY_6},
- {"Soft Horns",     R8, WS, R8, WP, XM_OFF,   0,   4,  .40f, 0,   0,   0, 0, 0, 0, 0,  0,  .38f,.08f, 0,  .35f,.40f, 0, VCA_ENV, .58f,.60f,.75f,.45f, LFO_TRI,   .45f,.50f,1.00f, CHO_I,  POLY_6},
- {"Brass Stab",     R8, WS, R8, WS, XM_OFF,   0,   5,  .50f, 0,   0,   0, 0, 0, 0, 0,  0,  .35f,.15f, 0,  .55f,.40f, 0, VCA_ENV, .20f,.50f,.35f,.35f, LFO_TRI,   .45f, 0,  1.00f, CHO_I,  POLY_6},
+ {"Poly Brass",     R8, WS, R8, WS, XM_OFF,   0,   6,  .50f, 0,   0,   0, 0, 0, 0, 0,  0,  .42f,.10f, 0,  .40f,0.80f, 0, VCA_ENV, .50f,.50f,.70f,0.52f, LFO_TRI,   .45f,.50f,0.57f, CHO_I,  POLY_6},
+ {"Soft Horns",     R8, WS, R8, WP, XM_OFF,   0,   4,  .40f, 0,   0,   0, 0, 0, 0, 0,  0,  .38f,.08f, 0,  .35f,0.80f, 0, VCA_ENV, .58f,.60f,.75f,0.57f, LFO_TRI,   .45f,.50f,0.53f, CHO_I,  POLY_6},
+ {"Brass Stab",     R8, WS, R8, WS, XM_OFF,   0,   5,  .50f, 0,   0,   0, 0, 0, 0, 0,  0,  .35f,.15f, 0,  .55f,0.80f, 0, VCA_ENV, .20f,.50f,.35f,0.47f, LFO_TRI,   .45f, 0,  0.89f, CHO_I,  POLY_6},
  /* keys */
- {"JX Piano",       R8, WP, R4, WQ, XM_OFF,   0,   3,  .45f, 0,   0,   0, 0, 0, 0, 0,  .10f,.45f,.10f, 0,  .50f,.50f, 0, VCA_ENV, 0,   .78f, 0,  .55f, LFO_TRI,   .35f, 0,  0.56f, CHO_I,  POLY_6},
- {"Poly Clav",      R8, WP, R8, WP, XM_OFF,   0,   0,  0,    0,   0,   0, 0, 0, 0, 0,  .35f,.55f,.30f, 0,  .40f,.50f, 0, VCA_ENV, 0,   .60f,.10f,.30f, LFO_TRI,   .35f, 0,  0.35f, CHO_OFF,POLY_6},
- {"Organ",          R8, WQ, R4, WQ, XM_OFF,   0,   0,  .50f,.10f, 0,   0, 1, 0, 1, 0,  0,  .80f, 0,   0,   0,  .30f, 0, VCA_GATE,0,   0,   1,  .15f, LFO_TRI,   .55f, 0,  0.45f, CHO_II, POLY_6},
- {"Harpsi",         R4, WS, R8, WP, XM_OFF,   0,   0,  .50f, 0,   0,   0, 0, 0, 0, 0,  .30f,.60f,.20f, 0,  .30f,.50f, 0, VCA_ENV, 0,   .65f, 0,  .50f, LFO_TRI,   .35f, 0,  0.96f, CHO_I,  POLY_6},
- {"Bell Keys",      R8, WQ, R4, WS, XM_METAL, 7,   0,  .55f, 0,   0,   0, 0, 0, 0, 0,  .10f,.70f,.10f, 0,  .20f,.40f, 0, VCA_ENV, 0,   .80f, 0,  .70f, LFO_TRI,   .35f, 0,  0.63f, CHO_I,  POLY_6},
+ {"JX Piano",       R8, WP, R4, WQ, XM_OFF,   0,   3,  .45f, 0,   0,   0, 0, 0, 0, 0,  .10f,.45f,.10f, 0,  .50f,1.00f, 0, VCA_ENV, 0,   .78f, 0,0.67f, LFO_TRI,   .35f, 0,  0.43f, CHO_I,  POLY_6},
+ {"Poly Clav",      R8, WP, R8, WQ, XM_OFF,   0,   3,  .35f,  0,   0,   0, 0, 0, 0, 0,  .35f,.55f,.30f, 0,  .40f,1.00f, 0, VCA_ENV, 0,   .60f,.10f,0.42f, LFO_TRI,   .35f, 0,  0.96f, CHO_OFF,POLY_6},
+ {"Organ",          R8, WQ, R4, WQ, XM_OFF,   0,   0,  .50f,.10f, 0,   0, 1, 0, 1, 0,  0,  .80f, 0,   0,   0, 0.60f, 0, VCA_GATE,0,   0,   1,0.27f, LFO_TRI,   .55f, 0,  0.20f, CHO_II, POLY_6},
+ {"Harpsi",         R4, WS, R8, WP, XM_OFF,   0,   0,  .50f, 0,   0,   0, 0, 0, 0, 0,  .30f,.60f,.20f, 0,  .30f,1.00f, 0, VCA_ENV, 0,   .65f, 0,0.62f, LFO_TRI,   .35f, 0,  1.00f, CHO_I,  POLY_6},
+ {"Bell Keys",      R8, WQ, R4, WS, XM_METAL, 7,   0,  .55f, 0,   0,   0, 0, 0, 0, 0,  .10f,.70f,.10f, 0,  .20f,0.80f, 0, VCA_ENV, 0,   .80f, 0,0.82f, LFO_TRI,   .35f, 0,  0.35f, CHO_I,  POLY_6},
  /* bass */
- {"Poly Bass",      R16,WS, R16,WQ, XM_OFF,   0,  -4,  .50f, 0,   0,   0, 0, 0, 0, 0,  0,  .30f,.25f, 0,  .45f,.50f, 0, VCA_ENV, 0,   .55f,.30f,.25f, LFO_TRI,   .35f, 0,  1.00f, CHO_OFF,POLY_MONO},
- {"Fat Unison",     R16,WS, R8, WS, XM_OFF,   0,   8,  .50f, 0,   0,   0, 0, 0, 0, 0,  0,  .40f,.20f, 0,  .40f,.50f, 0, VCA_ENV, 0,   .60f,.50f,.30f, LFO_TRI,   .35f, 0,  0.96f, CHO_OFF,POLY_UNISON},
- {"Pluck Bass",     R16,WP, R16,WP, XM_OFF,   0,   0,  0,    0,   0,   0, 0, 0, 0, 0,  0,  .25f,.40f, 0,  .55f,.50f, 0, VCA_ENV, 0,   .45f, 0,  .30f, LFO_TRI,   .35f, 0,  1.00f, CHO_OFF,POLY_MONO},
- {"Sub Square",     R16,WQ, R8, WQ, XM_OFF,   0,   0,  .30f, 0,   0,   0, 0, 0, 0, 0,  0,  .35f,.05f, 0,  .20f,.50f, 0, VCA_ENV, 0,   .50f,.80f,.20f, LFO_TRI,   .35f, 0,  1.00f, CHO_OFF,POLY_MONO},
- {"Sync Bass",      R16,WS, R16,WS, XM_SYNC,  5,   0,  .60f, 0,  .40f, 0, 0, 0, 0, 1,  0,  .45f,.20f, 0,  .30f,.50f, 0, VCA_ENV, 0,   .50f,.40f,.25f, LFO_TRI,   .35f, 0,  1.00f, CHO_OFF,POLY_MONO},
+ {"Poly Bass",      R16,WS, R16,WQ, XM_OFF,   0,  -4,  .50f, 0,   0,   0, 0, 0, 0, 0,  0,  .30f,.25f, 0,  .45f,1.00f, 0, VCA_ENV, 0,   .55f,.30f,0.37f, LFO_TRI,   .35f, 0,  1.00f, CHO_OFF,POLY_MONO},
+ {"Fat Unison",     R16,WS, R8, WS, XM_OFF,   0,   8,  .50f, 0,   0,   0, 0, 0, 0, 0,  0,  .40f,.20f, 0,  .40f,1.00f, 0, VCA_ENV, 0,   .60f,.50f,0.42f, LFO_TRI,   .35f, 0,  0.38f, CHO_OFF,POLY_UNISON},
+ {"Pluck Bass",     R16,WQ, R16,WP, XM_OFF,   0,   0,  .25f,  0,   0,   0, 0, 0, 0, 0,  0,  .25f,.40f, 0,  .55f,1.00f, 0, VCA_ENV, 0,   .45f, 0,0.42f, LFO_TRI,   .35f, 0,  1.00f, CHO_OFF,POLY_MONO},
+ {"Sub Square",     R16,WQ, R8, WQ, XM_OFF,   0,   0,  .30f, 0,   0,   0, 0, 0, 0, 0,  0,  .35f,.05f, 0,  .20f,1.00f, 0, VCA_ENV, 0,   .50f,.80f,0.32f, LFO_TRI,   .35f, 0,  0.30f, CHO_OFF,POLY_MONO},
+ {"Sync Bass",      R16,WS, R16,WS, XM_SYNC,  5,   0,  .60f, 0,  .40f, 0, 0, 0, 0, 1,  0,  .45f,.20f, 0,  .30f,1.00f, 0, VCA_ENV, 0,   .50f,.40f,0.37f, LFO_TRI,   .35f, 0,  0.77f, CHO_OFF,POLY_MONO},
  /* leads */
- {"Sync Lead",      R8, WS, R8, WS, XM_SYNC,  7,   0,  .70f,.12f,.50f, 0, 1, 0, 1, 1,  0,  .70f,.20f, 0,  .20f,.40f, 0, VCA_ENV, .02f,.55f,.70f,.30f, LFO_TRI,   .50f,.55f,1.00f, CHO_I,  POLY_MONO},
- {"Unison Lead",    R8, WS, R8, WS, XM_OFF,   0,  10,  .50f,.10f, 0,   0, 1, 0, 1, 0,  0,  .60f,.25f, 0,  .30f,.40f, 0, VCA_ENV, .05f,.50f,.80f,.30f, LFO_TRI,   .50f,.50f,0.84f, CHO_OFF,POLY_UNISON},
- {"Square Lead",    R8, WQ, R4, WQ, XM_OFF,   0,   4,  .30f,.12f, 0,   0, 1, 0, 1, 0,  0,  .55f,.30f, 0,  .25f,.40f, 0, VCA_ENV, .02f,.50f,.80f,.30f, LFO_TRI,   .50f,.50f,1.00f, CHO_I,  POLY_MONO},
- {"Metal Lead",     R8, WQ, R8, WS, XM_METAL, 3,   0,  .60f,.10f, 0,   0, 1, 0, 1, 0,  0,  .60f,.30f, 0,  .30f,.40f, 0, VCA_ENV, .02f,.55f,.75f,.30f, LFO_TRI,   .50f,.55f,0.89f, CHO_I,  POLY_MONO},
- {"Whistle",        R4, WQ, R4, WQ, XM_OFF,   0,   0,  0,   .12f, 0,   0, 1, 0, 0, 0,  0,  .62f,.70f, 0,  .10f,1.0f, 0, VCA_ENV, .30f,.50f,.90f,.35f, LFO_TRI,   .50f,.50f,0.57f, CHO_I,  POLY_MONO},
+ {"Sync Lead",      R8, WS, R8, WS, XM_SYNC,  7,   0,  .70f,.12f,.50f, 0, 1, 0, 1, 1,  0,  .70f,.20f, 0,  .20f,0.80f, 0, VCA_ENV, .02f,.55f,.70f,0.42f, LFO_TRI,   .50f,.55f,0.75f, CHO_I,  POLY_MONO},
+ {"Unison Lead",    R8, WS, R8, WS, XM_OFF,   0,  10,  .50f,.10f, 0,   0, 1, 0, 1, 0,  0,  .60f,.25f, 0,  .30f,0.80f, 0, VCA_ENV, .05f,.50f,.80f,0.42f, LFO_TRI,   .50f,.50f,0.45f, CHO_OFF,POLY_UNISON},
+ {"Square Lead",    R8, WQ, R4, WQ, XM_OFF,   0,   4,  .30f,.12f, 0,   0, 1, 0, 1, 0,  0,  .55f,.30f, 0,  .25f,0.80f, 0, VCA_ENV, .02f,.50f,.80f,0.42f, LFO_TRI,   .50f,.50f,0.51f, CHO_I,  POLY_MONO},
+ {"Metal Lead",     R8, WQ, R8, WS, XM_METAL, 3,   0,  .60f,.10f, 0,   0, 1, 0, 1, 0,  0,  .60f,.30f, 0,  .30f,0.80f, 0, VCA_ENV, .02f,.55f,.75f,0.42f, LFO_TRI,   .50f,.55f,0.61f, CHO_I,  POLY_MONO},
+ {"Whistle",        R4, WQ, R4, WQ, XM_OFF,   0,   0,  0,   .12f, 0,   0, 1, 0, 0, 0,  0,  .62f,.70f, 0,  .10f,1.00f, 0, VCA_ENV, .30f,.50f,.90f,0.47f, LFO_TRI,   .50f,.50f,0.56f, CHO_I,  POLY_MONO},
  /* sync / metal */
- {"Metal Bells",    R8, WQ, R4, WS, XM_METAL, 0,  13,  .60f, 0,   0,   0, 0, 0, 0, 0,  .15f,.75f,.10f, 0,  .10f,.40f, 0, VCA_ENV, 0,   .85f, 0,  .80f, LFO_TRI,   .35f, 0,  0.72f, CHO_II, POLY_6},
- {"Clang",          R16,WP, R8, WS, XM_METAL, 6,   0,  .60f, 0,   0,   0, 0, 0, 0, 0,  0,  .65f,.35f, 0,  .30f,.40f, 0, VCA_ENV, 0,   .70f,.20f,.60f, LFO_TRI,   .35f, 0,  0.44f, CHO_I,  POLY_6},
- {"Sync Sweep",     R8, WS, R8, WS, XM_SYNC,  0,   0,  .70f, 0,  .50f, 0, 0, 0, 0, 1,  0,  .55f,.20f, 0,  .20f,.30f, 0, VCA_ENV, .40f,.90f,.30f,.60f, LFO_TRI,   .35f, 0,  0.80f, CHO_I,  POLY_6},
- {"Laser",          R8, WS, R8, WS, XM_SYNC,  0,   0,  .80f, 0,  .70f, 0, 0, 0, 0, 1,  0,  .80f,.20f, 0,  .10f,.30f, 0, VCA_ENV, 0,   .45f, 0,  .30f, LFO_TRI,   .35f, 0,  1.00f, CHO_I,  POLY_MONO},
+ {"Metal Bells",    R8, WQ, R4, WS, XM_METAL, 0,  13,  .60f, 0,   0,   0, 0, 0, 0, 0,  .15f,.75f,.10f, 0,  .10f,0.80f, 0, VCA_ENV, 0,   .85f, 0,0.92f, LFO_TRI,   .35f, 0,  0.35f, CHO_II, POLY_6},
+ {"Clang",          R16,WP, R8, WS, XM_METAL, 6,   0,  .60f, 0,   0,   0, 0, 0, 0, 0,  0,  .65f,.35f, 0,  .30f,0.80f, 0, VCA_ENV, 0,   .70f,.20f,0.72f, LFO_TRI,   .35f, 0,  1.00f, CHO_I,  POLY_6},
+ {"Sync Sweep",     R8, WS, R8, WS, XM_SYNC,  0,   0,  .70f, 0,  .50f, 0, 0, 0, 0, 1,  0,  .55f,.20f, 0,  .20f,0.60f, 0, VCA_ENV, .40f,.90f,.30f,0.72f, LFO_TRI,   .35f, 0,  0.48f, CHO_I,  POLY_6},
+ {"Laser",          R8, WS, R8, WS, XM_SYNC,  0,   0,  .80f, 0,  .70f, 0, 0, 0, 0, 1,  0,  .80f,.20f, 0,  .10f,0.60f, 0, VCA_ENV, 0,   .45f, 0,0.42f, LFO_TRI,   .35f, 0,  1.00f, CHO_I,  POLY_MONO},
  /* fx */
- {"Noise Wind",     R8, WS, R8, WN, XM_OFF,   0,   0,  1.0f, 0,   0,   0, 0, 0, 0, 0,  0,  .52f,.60f,.30f, 0,  .00f, 0, VCA_ENV, .80f,.80f,.80f,.80f, LFO_TRI,   .20f, 0,  0.85f, CHO_II, POLY_6},
- {"Random Bleeps",  R4, WQ, R4, WQ, XM_OFF,   0,   0,  0,   .60f, 0,   0, 1, 0, 0, 0,  0,  .60f,.30f, 0,  .20f,.40f, 0, VCA_ENV, 0,   .30f,.60f,.20f, LFO_RANDOM,.55f, 0,  0.70f, CHO_I,  POLY_6},
- {"Wobble",         R8, WS, R8, WS, XM_OFF,   0,   5,  .50f, 0,   0,   0, 0, 0, 0, 0,  0,  .35f,.50f,.30f, 0,  .40f, 0, VCA_ENV, 0,   .50f,.90f,.30f, LFO_TRI,   .50f, 0,  1.00f, CHO_OFF,POLY_MONO},
- {"Siren",          R8, WS, R8, WQ, XM_OFF,   0,   0,  .50f,.55f, 0,   0, 1, 0, 1, 0,  0,  .65f,.30f, 0,  .10f,.40f, 0, VCA_ENV, .05f,.50f,.90f,.40f, LFO_TRI,   .30f, 0,  1.00f, CHO_I,  POLY_MONO},
+ {"Noise Wind",     R8, WS, R8, WN, XM_OFF,   0,   0,  1.0f, 0,   0,   0, 0, 0, 0, 0,  0,  .52f,.60f,.30f, 0, 0.00f, 0, VCA_ENV, .80f,.80f,.80f,0.92f, LFO_TRI,   .20f, 0,  1.00f, CHO_II, POLY_6},
+ {"Random Bleeps",  R4, WQ, R4, WQ, XM_OFF,   0,   0,  0,   .60f, 0,   0, 1, 0, 0, 0,  0,  .60f,.30f, 0,  .20f,0.80f, 0, VCA_ENV, 0,   .30f,.60f,0.32f, LFO_RANDOM,.55f, 0,  0.42f, CHO_I,  POLY_6},
+ {"Wobble",         R8, WS, R8, WS, XM_OFF,   0,   5,  .50f, 0,   0,   0, 0, 0, 0, 0,  0,  .35f,.50f,.30f, 0, 0.80f, 0, VCA_ENV, 0,   .50f,.90f,0.42f, LFO_TRI,   .50f, 0,  0.66f, CHO_OFF,POLY_MONO},
+ {"Siren",          R8, WS, R8, WQ, XM_OFF,   0,   0,  .50f,.55f, 0,   0, 1, 0, 1, 0,  0,  .65f,.30f, 0,  .10f,0.80f, 0, VCA_ENV, .05f,.50f,.90f,0.52f, LFO_TRI,   .30f, 0,  1.00f, CHO_I,  POLY_MONO},
 };
 #define PRESET_COUNT ((int)(sizeof(PRESETS) / sizeof(PRESETS[0])))
 
@@ -830,10 +944,7 @@ static void apply_preset(synth_t *s, int idx) {
     s->attack = p->a; s->decay = p->d; s->sustain = p->su; s->release = p->re;
     s->lfo_wave = p->lw; s->lfo_rate = p->lrate; s->lfo_delay = p->ldel;
     s->vca_level = p->lvl; s->chorus = p->cho;
-    if (s->poly != p->poly) {               /* switching voice mode: silence cleanly */
-        for (int i = 0; i < N_VOICES; i++) { s->v[i].gate = 0; s->v[i].estage = 3; }
-        s->poly = p->poly;
-    }
+    set_poly(s, p->poly);
     s->preset = idx;
 }
 
@@ -960,7 +1071,7 @@ static void set_param(void *instance, const char *key, const char *val) {
     else if (strcmp(key,"vca_mode")==0) s->vca_mode = parse_enum(val, VCA_NAMES, 2);
     else if (strcmp(key,"lfo_wave")==0) s->lfo_wave = parse_enum(val, LFOW_NAMES, 3);
     else if (strcmp(key,"chorus")==0)   s->chorus = parse_enum(val, CHO_NAMES, 3);
-    else if (strcmp(key,"poly")==0)     s->poly = parse_enum(val, POLY_NAMES, 3);
+    else if (strcmp(key,"poly")==0)     set_poly(s, parse_enum(val, POLY_NAMES, 3));
     /* floats/ints */
     else if (strcmp(key,"tune2")==0)      s->tune2 = clampf(f, -12, 12);
     else if (strcmp(key,"fine2")==0)      s->fine2 = clampf(f, -50, 50);
@@ -1014,7 +1125,7 @@ static int get_param(void *instance, const char *key, char *buf, int buf_len) {
             if (n >= buf_len) return -1;
         }
         n += snprintf(buf + n, buf_len - n, "}");
-        return n;
+        return (n >= buf_len) ? -1 : n;          /* never hand back truncated JSON */
     }
 
     /* enums -> option name */

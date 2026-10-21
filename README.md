@@ -13,13 +13,17 @@ built for the [Schwung](https://github.com/charlesvestal/schwung) framework.
   **Square**, and the JX **Pulse** (the over-biased integrator, so its width is fixed in time,
   not duty), plus **Noise** on DCO-2. Band-limited with 4-point BLEP/BLAMP at exact event times.
 - **Cross-Mod: Off / Sync / Metal** — hard sync and the signature inharmonic "metal" mode.
-- **4-pole VCF** (IR3109-style) with resonance, LFO + ENV modulation, key follow, and a
-  separate non-resonant **HPF**.
+- **IR3109 4-pole VCF** modelled on the circuit: resonance through a differential pair, true
+  tuning and 1:1 Pitch Follow across the range, bass thinning as resonance rises; plus the
+  JX's single non-resonant **HPF** on the voice mix.
 - One ADSR per voice fanned to **VCA, VCF and DCO pitch** (independent depth + polarity).
-- One shared LFO (Triangle / Square / Random) with Rate, and a Delay that fades in per voice.
-- **BBD-style stereo chorus** (Off / I / II) with compander breathing and gated BBD hiss.
-- Not velocity-sensitive, like the original keyboard.
-- Per-voice analog **Drift**.
+- Envelopes, LFO and all control voltages run on the JX's ~10 ms CPU loop; the VCA's RC-smoothed
+  CV keeps it click-free. One shared LFO (Triangle / Square / Random) with a per-voice Delay.
+- **Dual-BBD stereo chorus** from the schematic: two MN3009 lines swept in anti-phase by a slow
+  triangle, with 4-pole Butterworth pre/post filters (Off / I authentic / II faster).
+- Not velocity-sensitive, like the original keyboard. HOLD pedal (CC64). Mono/Unison remember held notes.
+- **Drift** modelled on the two master oscillators (DCO-1 vs DCO-2 beat slowly) plus per-voice
+  filter/VCA tolerances.
 - **33 factory presets** — pads & strings, brass, keys, bass, leads, sync/metal and FX
   (Patch page → Preset). Loading a preset keeps your octave, tuning, bend range, volume and drift.
 
