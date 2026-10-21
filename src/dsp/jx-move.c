@@ -1011,8 +1011,8 @@ static const char *CHAIN_PARAMS =
  "{\"key\":\"range2\",\"name\":\"Range 2\",\"type\":\"enum\",\"options\":[\"16'\",\"8'\",\"4'\"]},"
  "{\"key\":\"wave2\",\"name\":\"Wave 2\",\"type\":\"enum\",\"options\":[\"Pulse\",\"Square\",\"Saw\",\"Noise\"]},"
  "{\"key\":\"xmod\",\"name\":\"Cross Mod\",\"type\":\"enum\",\"options\":[\"Off\",\"Sync\",\"Metal\"]},"
- "{\"key\":\"tune2\",\"name\":\"DCO2 Tune\",\"type\":\"float\",\"min\":-12,\"max\":12,\"step\":1},"
- "{\"key\":\"fine2\",\"name\":\"DCO2 Fine\",\"type\":\"float\",\"min\":-50,\"max\":50,\"step\":1},"
+ "{\"key\":\"tune2\",\"name\":\"DCO2 Tune\",\"type\":\"int\",\"min\":-12,\"max\":12,\"step\":1,\"unit\":\"st\"},"
+ "{\"key\":\"fine2\",\"name\":\"DCO2 Fine\",\"type\":\"int\",\"min\":-50,\"max\":50,\"step\":1,\"unit\":\"ct\"},"
  "{\"key\":\"lfo_pitch\",\"name\":\"LFO>Pitch\",\"type\":\"float\",\"min\":0,\"max\":1,\"step\":0.01},"
  "{\"key\":\"env_pitch\",\"name\":\"Env>Pitch\",\"type\":\"float\",\"min\":0,\"max\":1,\"step\":0.01},"
  "{\"key\":\"pitch_pol\",\"name\":\"Pitch Pol\",\"type\":\"enum\",\"options\":[\"Normal\",\"Invert\"]},"
@@ -1032,22 +1032,23 @@ static const char *CHAIN_PARAMS =
  "{\"key\":\"preset\",\"name\":\"Preset\",\"type\":\"enum\",\"options\":[\"Init\",\"JX Strings\",\"Silk Pad\",\"Glass Pad\",\"Warm Choir\",\"Slow Sweep\",\"Space Drift\",\"Poly Brass\",\"Soft Horns\",\"Brass Stab\",\"JX Piano\",\"Poly Clav\",\"Organ\",\"Harpsi\",\"Bell Keys\",\"Poly Bass\",\"Fat Unison\",\"Pluck Bass\",\"Sub Square\",\"Sync Bass\",\"Sync Lead\",\"Unison Lead\",\"Square Lead\",\"Metal Lead\",\"Whistle\",\"Metal Bells\",\"Clang\",\"Sync Sweep\",\"Laser\",\"Noise Wind\",\"Random Bleeps\",\"Wobble\",\"Siren\"]},"
  "{\"key\":\"rnd_patch\",\"name\":\"Rnd Patch\",\"access\":\"write\"},"
  "{\"key\":\"init\",\"name\":\"Init\",\"access\":\"write\"},"
- "{\"key\":\"master_tune\",\"name\":\"Master Tune\",\"type\":\"float\",\"min\":-50,\"max\":50,\"step\":1},"
- "{\"key\":\"bend_range\",\"name\":\"Bend Range\",\"type\":\"int\",\"min\":0,\"max\":12,\"step\":1},"
+ "{\"key\":\"master_tune\",\"name\":\"Master Tune\",\"type\":\"int\",\"min\":-50,\"max\":50,\"step\":1,\"unit\":\"ct\"},"
+ "{\"key\":\"bend_range\",\"name\":\"Bend Range\",\"type\":\"int\",\"min\":0,\"max\":12,\"step\":1,\"unit\":\"st\"},"
  "{\"key\":\"poly\",\"name\":\"Polyphony\",\"type\":\"enum\",\"options\":[\"6 Voice\",\"Unison\",\"Mono\"]},"
  "{\"key\":\"volume\",\"name\":\"Volume\",\"type\":\"float\",\"min\":0,\"max\":1,\"step\":0.01},"
  "{\"key\":\"drift\",\"name\":\"Drift\",\"type\":\"float\",\"min\":0,\"max\":1,\"step\":0.01}"
 "]";
 
+/* Root = 8 performance knobs + navigation to the pages (the jog-wheel menu);
+ * each page = its 8 knobs, also listed as its menu params. Mirrored in module.json. */
 static const char *UI_HIERARCHY =
-"{\"levels\":{"
- "\"root\":{\"name\":\"JX-move\",\"knobs\":[\"cutoff\",\"resonance\",\"env_mod\",\"src_mix\",\"lfo_rate\",\"attack\",\"release\",\"chorus\"]},"
- "\"osc\":{\"name\":\"Oscillators\",\"knobs\":[\"range1\",\"wave1\",\"range2\",\"wave2\",\"xmod\",\"tune2\",\"fine2\",\"src_mix\"]},"
- "\"pitch\":{\"name\":\"Pitch Mod\",\"knobs\":[\"lfo_pitch\",\"env_pitch\",\"pitch_pol\",\"fm_lfo1\",\"fm_env1\",\"fm_lfo2\",\"fm_env2\",\"octave\"]},"
- "\"filter\":{\"name\":\"Filter\",\"knobs\":[\"hpf\",\"cutoff\",\"resonance\",\"lfo_mod\",\"env_mod\",\"key_follow\",\"env_pol\",\"vca_mode\"]},"
- "\"envlfo\":{\"name\":\"Env / LFO\",\"knobs\":[\"attack\",\"decay\",\"sustain\",\"release\",\"lfo_wave\",\"lfo_rate\",\"lfo_delay\",\"vca_level\"]},"
- "\"patch\":{\"name\":\"Patch\",\"knobs\":[\"preset\",\"rnd_patch\",\"init\",\"master_tune\",\"bend_range\",\"poly\",\"volume\",\"drift\"]}"
-"}}";
+ "{\"modes\":null,\"levels\":{"
+ "\"root\":{\"name\":\"JX-move\",\"knobs\":[\"cutoff\",\"resonance\",\"env_mod\",\"src_mix\",\"lfo_rate\",\"attack\",\"release\",\"chorus\"],\"params\":[{\"level\":\"patch\",\"label\":\"Patch\"},{\"level\":\"osc\",\"label\":\"Oscillators\"},{\"level\":\"pitch\",\"label\":\"Pitch Mod\"},{\"level\":\"filter\",\"label\":\"Filter\"},{\"level\":\"envlfo\",\"label\":\"Env / LFO\"}]},"
+ "\"patch\":{\"name\":\"Patch\",\"knobs\":[\"preset\",\"rnd_patch\",\"init\",\"master_tune\",\"bend_range\",\"poly\",\"volume\",\"drift\"],\"params\":[\"preset\",\"rnd_patch\",\"init\",\"master_tune\",\"bend_range\",\"poly\",\"volume\",\"drift\"]},"
+ "\"osc\":{\"name\":\"Oscillators\",\"knobs\":[\"range1\",\"wave1\",\"range2\",\"wave2\",\"xmod\",\"tune2\",\"fine2\",\"src_mix\"],\"params\":[\"range1\",\"wave1\",\"range2\",\"wave2\",\"xmod\",\"tune2\",\"fine2\",\"src_mix\"]},"
+ "\"pitch\":{\"name\":\"Pitch Mod\",\"knobs\":[\"lfo_pitch\",\"env_pitch\",\"pitch_pol\",\"fm_lfo1\",\"fm_env1\",\"fm_lfo2\",\"fm_env2\",\"octave\"],\"params\":[\"lfo_pitch\",\"env_pitch\",\"pitch_pol\",\"fm_lfo1\",\"fm_env1\",\"fm_lfo2\",\"fm_env2\",\"octave\"]},"
+ "\"filter\":{\"name\":\"Filter\",\"knobs\":[\"hpf\",\"cutoff\",\"resonance\",\"lfo_mod\",\"env_mod\",\"key_follow\",\"env_pol\",\"vca_mode\"],\"params\":[\"hpf\",\"cutoff\",\"resonance\",\"lfo_mod\",\"env_mod\",\"key_follow\",\"env_pol\",\"vca_mode\"]},"
+ "\"envlfo\":{\"name\":\"Env / LFO\",\"knobs\":[\"attack\",\"decay\",\"sustain\",\"release\",\"lfo_wave\",\"lfo_rate\",\"lfo_delay\",\"vca_level\"],\"params\":[\"attack\",\"decay\",\"sustain\",\"release\",\"lfo_wave\",\"lfo_rate\",\"lfo_delay\",\"vca_level\"]}}}";
 
 /* state keys for save/restore (exclude triggers) */
 static const char *STATE_KEYS[] = {
@@ -1109,8 +1110,8 @@ static void set_param(void *instance, const char *key, const char *val) {
     else if (strcmp(key,"chorus")==0)   s->chorus = parse_enum(val, CHO_NAMES, 3);
     else if (strcmp(key,"poly")==0)     set_poly(s, parse_enum(val, POLY_NAMES, 3));
     /* floats/ints */
-    else if (strcmp(key,"tune2")==0)      s->tune2 = clampf(f, -12, 12);
-    else if (strcmp(key,"fine2")==0)      s->fine2 = clampf(f, -50, 50);
+    else if (strcmp(key,"tune2")==0)      s->tune2 = clampf(roundf(f), -12, 12);
+    else if (strcmp(key,"fine2")==0)      s->fine2 = clampf(roundf(f), -50, 50);
     else if (strcmp(key,"src_mix")==0)    s->src_mix = clampf(f,0,1);
     else if (strcmp(key,"lfo_pitch")==0)  s->lfo_pitch = clampf(f,0,1);
     else if (strcmp(key,"env_pitch")==0)  s->env_pitch = clampf(f,0,1);
@@ -1127,7 +1128,7 @@ static void set_param(void *instance, const char *key, const char *val) {
     else if (strcmp(key,"lfo_rate")==0)   s->lfo_rate = clampf(f,0,1);
     else if (strcmp(key,"lfo_delay")==0)  s->lfo_delay = clampf(f,0,1);
     else if (strcmp(key,"vca_level")==0)  s->vca_level = clampf(f,0,1);
-    else if (strcmp(key,"master_tune")==0)s->master_tune = clampf(f,-50,50);
+    else if (strcmp(key,"master_tune")==0)s->master_tune = clampf(roundf(f),-50,50);
     else if (strcmp(key,"bend_range")==0) s->bend_range = (int)clampf(f,0,12);
     else if (strcmp(key,"volume")==0)     s->volume = clampf(f,0,1);
     else if (strcmp(key,"drift")==0)      s->drift = clampf(f,0,1);
@@ -1138,13 +1139,29 @@ static void set_param(void *instance, const char *key, const char *val) {
 
 static int serve_str(char *buf, int buf_len, const char *str) {
     int n = (int)strlen(str);
-    if (n >= buf_len) n = buf_len - 1;
-    memcpy(buf, str, n); buf[n] = 0; return n;
+    if (n >= buf_len) return -1;           /* never hand back a truncated answer */
+    memcpy(buf, str, n + 1);
+    return n;
 }
+
+/* Root knob popup (legacy knob_N_name / knob_N_value path), same order as
+ * root.knobs in UI_HIERARCHY. */
+static const char *ROOT_KNOB_NAMES[8] = {"Cutoff","Resonance","Env Mod","Source Mix",
+                                         "LFO Rate","Attack","Release","Chorus"};
 
 static int get_param(void *instance, const char *key, char *buf, int buf_len) {
     synth_t *s = (synth_t *)instance;
-    if (!s || !key) return -1;
+    if (!s || !key || !buf || buf_len < 1) return -1;
+
+    if (strncmp(key, "knob_", 5) == 0 && (strstr(key, "_name") || strstr(key, "_value"))) {
+        int idx = atoi(key + 5) - 1;
+        if (idx < 0 || idx >= 8) return -1;
+        if (strstr(key, "_name")) return snprintf(buf, buf_len, "%s", ROOT_KNOB_NAMES[idx]);
+        if (idx == 7) return snprintf(buf, buf_len, "%s", CHO_NAMES[s->chorus]);
+        const float *vals[7] = {&s->cutoff, &s->resonance, &s->env_mod, &s->src_mix,
+                                &s->lfo_rate, &s->attack, &s->release};
+        return snprintf(buf, buf_len, "%d%%", (int)lrintf(*vals[idx] * 100.0f));
+    }
 
     if (strcmp(key, "chain_params") == 0) return serve_str(buf, buf_len, CHAIN_PARAMS);
     if (strcmp(key, "ui_hierarchy") == 0) return serve_str(buf, buf_len, UI_HIERARCHY);
@@ -1183,28 +1200,28 @@ static int get_param(void *instance, const char *key, char *buf, int buf_len) {
     if (strcmp(key,"poly")==0)     return serve_str(buf,buf_len,POLY_NAMES[s->poly]);
 
     /* floats/ints -> raw */
-    if (strcmp(key,"tune2")==0)      return snprintf(buf,buf_len,"%.0f",s->tune2);
-    if (strcmp(key,"fine2")==0)      return snprintf(buf,buf_len,"%.0f",s->fine2);
-    if (strcmp(key,"src_mix")==0)    return snprintf(buf,buf_len,"%.3f",s->src_mix);
-    if (strcmp(key,"lfo_pitch")==0)  return snprintf(buf,buf_len,"%.3f",s->lfo_pitch);
-    if (strcmp(key,"env_pitch")==0)  return snprintf(buf,buf_len,"%.3f",s->env_pitch);
-    if (strcmp(key,"hpf")==0)        return snprintf(buf,buf_len,"%.3f",s->hpf);
-    if (strcmp(key,"cutoff")==0)     return snprintf(buf,buf_len,"%.3f",s->cutoff);
-    if (strcmp(key,"resonance")==0)  return snprintf(buf,buf_len,"%.3f",s->resonance);
-    if (strcmp(key,"lfo_mod")==0)    return snprintf(buf,buf_len,"%.3f",s->lfo_mod);
-    if (strcmp(key,"env_mod")==0)    return snprintf(buf,buf_len,"%.3f",s->env_mod);
-    if (strcmp(key,"key_follow")==0) return snprintf(buf,buf_len,"%.3f",s->key_follow);
-    if (strcmp(key,"attack")==0)     return snprintf(buf,buf_len,"%.3f",s->attack);
-    if (strcmp(key,"decay")==0)      return snprintf(buf,buf_len,"%.3f",s->decay);
-    if (strcmp(key,"sustain")==0)    return snprintf(buf,buf_len,"%.3f",s->sustain);
-    if (strcmp(key,"release")==0)    return snprintf(buf,buf_len,"%.3f",s->release);
-    if (strcmp(key,"lfo_rate")==0)   return snprintf(buf,buf_len,"%.3f",s->lfo_rate);
-    if (strcmp(key,"lfo_delay")==0)  return snprintf(buf,buf_len,"%.3f",s->lfo_delay);
-    if (strcmp(key,"vca_level")==0)  return snprintf(buf,buf_len,"%.3f",s->vca_level);
-    if (strcmp(key,"master_tune")==0)return snprintf(buf,buf_len,"%.0f",s->master_tune);
+    if (strcmp(key,"tune2")==0)      return snprintf(buf,buf_len,"%d",(int)lrintf(s->tune2));
+    if (strcmp(key,"fine2")==0)      return snprintf(buf,buf_len,"%d",(int)lrintf(s->fine2));
+    if (strcmp(key,"src_mix")==0)    return snprintf(buf,buf_len,"%.4f",s->src_mix);
+    if (strcmp(key,"lfo_pitch")==0)  return snprintf(buf,buf_len,"%.4f",s->lfo_pitch);
+    if (strcmp(key,"env_pitch")==0)  return snprintf(buf,buf_len,"%.4f",s->env_pitch);
+    if (strcmp(key,"hpf")==0)        return snprintf(buf,buf_len,"%.4f",s->hpf);
+    if (strcmp(key,"cutoff")==0)     return snprintf(buf,buf_len,"%.4f",s->cutoff);
+    if (strcmp(key,"resonance")==0)  return snprintf(buf,buf_len,"%.4f",s->resonance);
+    if (strcmp(key,"lfo_mod")==0)    return snprintf(buf,buf_len,"%.4f",s->lfo_mod);
+    if (strcmp(key,"env_mod")==0)    return snprintf(buf,buf_len,"%.4f",s->env_mod);
+    if (strcmp(key,"key_follow")==0) return snprintf(buf,buf_len,"%.4f",s->key_follow);
+    if (strcmp(key,"attack")==0)     return snprintf(buf,buf_len,"%.4f",s->attack);
+    if (strcmp(key,"decay")==0)      return snprintf(buf,buf_len,"%.4f",s->decay);
+    if (strcmp(key,"sustain")==0)    return snprintf(buf,buf_len,"%.4f",s->sustain);
+    if (strcmp(key,"release")==0)    return snprintf(buf,buf_len,"%.4f",s->release);
+    if (strcmp(key,"lfo_rate")==0)   return snprintf(buf,buf_len,"%.4f",s->lfo_rate);
+    if (strcmp(key,"lfo_delay")==0)  return snprintf(buf,buf_len,"%.4f",s->lfo_delay);
+    if (strcmp(key,"vca_level")==0)  return snprintf(buf,buf_len,"%.4f",s->vca_level);
+    if (strcmp(key,"master_tune")==0)return snprintf(buf,buf_len,"%d",(int)lrintf(s->master_tune));
     if (strcmp(key,"bend_range")==0) return snprintf(buf,buf_len,"%d",s->bend_range);
-    if (strcmp(key,"volume")==0)     return snprintf(buf,buf_len,"%.3f",s->volume);
-    if (strcmp(key,"drift")==0)      return snprintf(buf,buf_len,"%.3f",s->drift);
+    if (strcmp(key,"volume")==0)     return snprintf(buf,buf_len,"%.4f",s->volume);
+    if (strcmp(key,"drift")==0)      return snprintf(buf,buf_len,"%.4f",s->drift);
     if (strcmp(key,"preset")==0)     return serve_str(buf,buf_len,PRESETS[s->preset].name);
 
     /* CRITICAL: unknown keys -> -1 (returning 0 breaks Master FX editing) */

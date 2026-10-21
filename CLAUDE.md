@@ -43,8 +43,15 @@ Full reverse-engineering notes and the agreed page/knob map: **`design-spec.md`*
 - **envlfo**: attack, decay, sustain, release, lfo_wave, lfo_rate, lfo_delay, vca_level
 - **patch**: preset, rnd_patch, init, master_tune, bend_range, poly, volume, drift
 
+Hierarchy shape (Aphex pattern): `"modes":null`; root = 8 perf knobs + `params` of
+`{"level","label"}` navigation entries (Patch, Oscillators, Pitch Mod, Filter, Env / LFO); each
+page = `knobs` + the same keys as `params` (the jog-wheel menu list). Root `knob_N_name/value`
+popups are served in C (`ROOT_KNOB_NAMES`, same order as root.knobs).
 When changing a page's knobs, update BOTH the C `get_param("ui_hierarchy")` string AND
 `module.json` — the C copy is authoritative at runtime for a sound_generator.
+- Float params return `%.4f`; tune2/fine2/master_tune are `int` (+ `unit` st/ct), stored whole.
+- `src/help.json` = on-device help (lines ≤ 38 chars); build.sh copies it into the tarball.
+- Build flags `-O2 -shared -fPIC -ffast-math` (fleet standard). UI contract test: `ui.c`.
 
 ## DSP model notes
 - DCO = 8253 counter `c` + integrator `r` (`dco_t`). Saw/Pulse read the integrator

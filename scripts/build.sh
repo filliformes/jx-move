@@ -22,11 +22,12 @@ MSYS_NO_PATHCONV=1 docker run --rm \
   -v "$MNT:/build" \
   schwung-jxmove-builder \
   aarch64-linux-gnu-gcc \
-    -O2 -shared -fPIC \
+    -O2 -shared -fPIC -ffast-math \
     -o "/build/dist/$MODULE_ID/dsp.so" \
     "/build/src/dsp/$MODULE_ID.c" \
     -lm || { echo "compile failed"; exit 1; }
 
 cp "$ROOT/src/module.json" "$ROOT/dist/$MODULE_ID/"
+[ -f "$ROOT/src/help.json" ] && cp "$ROOT/src/help.json" "$ROOT/dist/$MODULE_ID/"
 tar -czf "$ROOT/dist/$MODULE_ID-module.tar.gz" -C "$ROOT/dist" "$MODULE_ID/"
 echo "Built: dist/$MODULE_ID-module.tar.gz"

@@ -1,0 +1,87 @@
+{
+  "title": "JX-move",
+  "children": [
+    {
+      "title": "About",
+      "lines": [
+        "Roland JX-3P port, modelled on the",
+        "service-notes circuit. 6 voices, two",
+        "DCOs each, IR3109 4-pole VCF, one",
+        "ADSR, one LFO, dual-BBD chorus.",
+        "Not velocity-sensitive, like the",
+        "original. CC64 = HOLD pedal."
+      ]
+    },
+    {
+      "title": "JX-move (root)",
+      "lines": [
+        "Cutoff, Resonance, Env Mod, Source",
+        "Mix, LFO Rate, Attack, Release,",
+        "Chorus. Jog: Patch, Oscillators,",
+        "Pitch Mod, Filter, Env / LFO."
+      ]
+    },
+    {
+      "title": "Patch",
+      "lines": [
+        "Preset (33), Rnd Patch, Init, Master",
+        "Tune (cents), Bend Range (st),",
+        "Polyphony: 6 Voice / Unison / Mono.",
+        "Volume. Drift = DCO-1 vs DCO-2 clock",
+        "wander + per-voice tolerances.",
+        "Presets keep octave, tune, bend,",
+        "volume and drift."
+      ]
+    },
+    {
+      "title": "Oscillators",
+      "lines": [
+        "Range 16'/8'/4' per DCO. DCO-1:",
+        "Pulse/Square/Saw. DCO-2 adds Noise.",
+        "Pulse = the JX's fixed-time pulse:",
+        "thin low, fuller high. Cross Mod:",
+        "Sync = hard sync to DCO-1. Metal =",
+        "DCO-2 ramp reset by both DCOs",
+        "(clangy). DCO2 Tune/Fine, Source Mix."
+      ]
+    },
+    {
+      "title": "Pitch Mod",
+      "lines": [
+        "LFO>Pitch and Env>Pitch depths,",
+        "Pitch Pol inverts the envelope.",
+        "FM LFO/Env 1 and 2 switch each mod",
+        "on per DCO (Env>DCO-2 + Sync =",
+        "sync sweep). Octave transposes."
+      ]
+    },
+    {
+      "title": "Filter",
+      "lines": [
+        "HPF (one, on the voice mix), Cutoff,",
+        "Resonance (self-oscillates near",
+        "max; bass thins as it rises), LFO",
+        "Mod, Env Mod, Pitch Follow (100% =",
+        "1:1), Env Pol, VCA Mode Env/Gate."
+      ]
+    },
+    {
+      "title": "Env / LFO",
+      "lines": [
+        "One ADSR per voice drives VCA, VCF",
+        "and pitch. LFO Wave Tri/Square/",
+        "Random, Rate, Delay (fade-in per",
+        "voice). VCA Level. Like the JX CPU,",
+        "env and LFO step every 10 ms."
+      ]
+    },
+    {
+      "title": "Chorus",
+      "lines": [
+        "Off / I / II. I = the JX chorus:",
+        "two BBDs swept in anti-phase by a",
+        "slow triangle. II = faster sweep."
+      ]
+    }
+  ]
+}
