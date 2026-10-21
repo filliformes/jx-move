@@ -17,20 +17,8 @@
       "lines": [
         "Cutoff, Resonance, Env Mod, Source",
         "Mix, LFO Rate, Attack, Release,",
-        "Chorus. Jog: Patch, Oscillators,",
-        "Pitch Mod, Filter, Env / LFO."
-      ]
-    },
-    {
-      "title": "Patch",
-      "lines": [
-        "Preset (33), Rnd Patch, Init, Master",
-        "Tune (cents), Bend Range (st),",
-        "Polyphony: 6 Voice / Unison / Mono.",
-        "Volume. Drift = DCO-1 vs DCO-2 clock",
-        "wander + per-voice tolerances.",
-        "Presets keep octave, tune, bend,",
-        "volume and drift."
+        "Chorus. Jog: Oscillators, Pitch",
+        "Mod, Filter, Env / LFO, Patch."
       ]
     },
     {
@@ -73,6 +61,18 @@
         "Random, Rate, Delay (fade-in per",
         "voice). VCA Level. Like the JX CPU,",
         "env and LFO step every 10 ms."
+      ]
+    },
+    {
+      "title": "Patch",
+      "lines": [
+        "Preset (33), Rnd Patch, Init, Master",
+        "Tune (cents), Bend Range (st),",
+        "Polyphony: 6 Voice / Unison / Mono.",
+        "Volume. Drift = DCO-1 vs DCO-2 clock",
+        "wander + per-voice tolerances.",
+        "Presets keep octave, tune, bend,",
+        "volume and drift."
       ]
     },
     {

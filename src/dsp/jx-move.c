@@ -924,7 +924,7 @@ typedef struct {
 
 static const preset_t PRESETS[] = {
 /*  name             r1  w1  r2  w2  xm        tune fine  mix   lfoP envP pp fl1 fe1 fl2 fe2  hpf  cut  res  lfoM envM kf   ep vca      A    D    S    R    lw         lrate ldel lvl   cho     poly */
- {"Init",           R8, WS, R8, WS, XM_OFF,   0,   0,  .50f, 0,   0,   0, 0, 0, 0, 0,  0,  .75f,.10f, 0,  .40f,0.60f, 0, VCA_ENV, .02f,.30f,.80f,0.37f, LFO_TRI,   .35f, 0,  0.49f, CHO_I,  POLY_6},
+ {"Init",           R8, WS, R8, WS, XM_OFF,   0,   0,  .50f, 0,   0,   0, 0, 0, 0, 0,  0,  .55f,.10f,.05f,  .40f,0.60f, 0, VCA_ENV, .02f,.30f,.80f,0.37f, LFO_TRI,      0, 0,  0.49f, CHO_I,  POLY_6},
  /* pads & strings */
  {"JX Strings",     R8, WS, R8, WS, XM_OFF,   0,   7,  .50f,.11f, 0,   0, 1, 0, 1, 0,  .10f,.55f,.05f, 0,  .15f,0.60f, 0, VCA_ENV, .55f,.60f,.85f,0.82f, LFO_TRI,   .45f,.50f,0.44f, CHO_I,  POLY_6},
  {"Silk Pad",       R8, WS, R4, WQ, XM_OFF,   0,   5,  .35f, 0,   0,   0, 0, 0, 0, 0,  0,  .50f,.15f,.05f,.20f,0.60f, 0, VCA_ENV, .65f,.70f,.80f,0.92f, LFO_TRI,   .30f, 0,  0.45f, CHO_II, POLY_6},
@@ -1043,12 +1043,12 @@ static const char *CHAIN_PARAMS =
  * each page = its 8 knobs, also listed as its menu params. Mirrored in module.json. */
 static const char *UI_HIERARCHY =
  "{\"modes\":null,\"levels\":{"
- "\"root\":{\"name\":\"JX-move\",\"knobs\":[\"cutoff\",\"resonance\",\"env_mod\",\"src_mix\",\"lfo_rate\",\"attack\",\"release\",\"chorus\"],\"params\":[{\"level\":\"patch\",\"label\":\"Patch\"},{\"level\":\"osc\",\"label\":\"Oscillators\"},{\"level\":\"pitch\",\"label\":\"Pitch Mod\"},{\"level\":\"filter\",\"label\":\"Filter\"},{\"level\":\"envlfo\",\"label\":\"Env / LFO\"}]},"
- "\"patch\":{\"name\":\"Patch\",\"knobs\":[\"preset\",\"rnd_patch\",\"init\",\"master_tune\",\"bend_range\",\"poly\",\"volume\",\"drift\"],\"params\":[\"preset\",\"rnd_patch\",\"init\",\"master_tune\",\"bend_range\",\"poly\",\"volume\",\"drift\"]},"
+ "\"root\":{\"name\":\"JX-move\",\"knobs\":[\"cutoff\",\"resonance\",\"env_mod\",\"src_mix\",\"lfo_rate\",\"attack\",\"release\",\"chorus\"],\"params\":[{\"level\":\"osc\",\"label\":\"Oscillators\"},{\"level\":\"pitch\",\"label\":\"Pitch Mod\"},{\"level\":\"filter\",\"label\":\"Filter\"},{\"level\":\"envlfo\",\"label\":\"Env / LFO\"},{\"level\":\"patch\",\"label\":\"Patch\"}]},"
  "\"osc\":{\"name\":\"Oscillators\",\"knobs\":[\"range1\",\"wave1\",\"range2\",\"wave2\",\"xmod\",\"tune2\",\"fine2\",\"src_mix\"],\"params\":[\"range1\",\"wave1\",\"range2\",\"wave2\",\"xmod\",\"tune2\",\"fine2\",\"src_mix\"]},"
  "\"pitch\":{\"name\":\"Pitch Mod\",\"knobs\":[\"lfo_pitch\",\"env_pitch\",\"pitch_pol\",\"fm_lfo1\",\"fm_env1\",\"fm_lfo2\",\"fm_env2\",\"octave\"],\"params\":[\"lfo_pitch\",\"env_pitch\",\"pitch_pol\",\"fm_lfo1\",\"fm_env1\",\"fm_lfo2\",\"fm_env2\",\"octave\"]},"
  "\"filter\":{\"name\":\"Filter\",\"knobs\":[\"hpf\",\"cutoff\",\"resonance\",\"lfo_mod\",\"env_mod\",\"key_follow\",\"env_pol\",\"vca_mode\"],\"params\":[\"hpf\",\"cutoff\",\"resonance\",\"lfo_mod\",\"env_mod\",\"key_follow\",\"env_pol\",\"vca_mode\"]},"
- "\"envlfo\":{\"name\":\"Env / LFO\",\"knobs\":[\"attack\",\"decay\",\"sustain\",\"release\",\"lfo_wave\",\"lfo_rate\",\"lfo_delay\",\"vca_level\"],\"params\":[\"attack\",\"decay\",\"sustain\",\"release\",\"lfo_wave\",\"lfo_rate\",\"lfo_delay\",\"vca_level\"]}}}";
+ "\"envlfo\":{\"name\":\"Env / LFO\",\"knobs\":[\"attack\",\"decay\",\"sustain\",\"release\",\"lfo_wave\",\"lfo_rate\",\"lfo_delay\",\"vca_level\"],\"params\":[\"attack\",\"decay\",\"sustain\",\"release\",\"lfo_wave\",\"lfo_rate\",\"lfo_delay\",\"vca_level\"]},"
+ "\"patch\":{\"name\":\"Patch\",\"knobs\":[\"preset\",\"rnd_patch\",\"init\",\"master_tune\",\"bend_range\",\"poly\",\"volume\",\"drift\"],\"params\":[\"preset\",\"rnd_patch\",\"init\",\"master_tune\",\"bend_range\",\"poly\",\"volume\",\"drift\"]}}}";
 
 /* state keys for save/restore (exclude triggers) */
 static const char *STATE_KEYS[] = {

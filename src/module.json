@@ -30,10 +30,6 @@
           ],
           "params": [
             {
-              "level": "patch",
-              "label": "Patch"
-            },
-            {
               "level": "osc",
               "label": "Oscillators"
             },
@@ -48,30 +44,11 @@
             {
               "level": "envlfo",
               "label": "Env / LFO"
+            },
+            {
+              "level": "patch",
+              "label": "Patch"
             }
-          ]
-        },
-        "patch": {
-          "name": "Patch",
-          "knobs": [
-            "preset",
-            "rnd_patch",
-            "init",
-            "master_tune",
-            "bend_range",
-            "poly",
-            "volume",
-            "drift"
-          ],
-          "params": [
-            "preset",
-            "rnd_patch",
-            "init",
-            "master_tune",
-            "bend_range",
-            "poly",
-            "volume",
-            "drift"
           ]
         },
         "osc": {
@@ -164,6 +141,29 @@
             "lfo_rate",
             "lfo_delay",
             "vca_level"
+          ]
+        },
+        "patch": {
+          "name": "Patch",
+          "knobs": [
+            "preset",
+            "rnd_patch",
+            "init",
+            "master_tune",
+            "bend_range",
+            "poly",
+            "volume",
+            "drift"
+          ],
+          "params": [
+            "preset",
+            "rnd_patch",
+            "init",
+            "master_tune",
+            "bend_range",
+            "poly",
+            "volume",
+            "drift"
           ]
         }
       }
