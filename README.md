@@ -20,9 +20,9 @@ built for the [Schwung](https://github.com/charlesvestal/schwung) framework.
   JX's single non-resonant **HPF** on the voice mix.
 - One ADSR per voice fanned to **VCA, VCF and DCO pitch** (independent depth + polarity).
 - Envelopes, LFO and all control voltages run on the JX's ~10 ms CPU loop; the VCA's RC-smoothed
-  CV keeps it click-free. One shared LFO (Sine / Square / Random) with a per-voice Delay.
-- **Dual-BBD stereo chorus** from the schematic: two MN3009 lines swept in anti-phase by a slow
-  triangle, with 4-pole Butterworth pre/post filters (Off / I authentic / II faster + deeper: 0.83 Hz, 1.7–8.5 ms).
+  CV keeps it click-free. One shared LFO (Sine / Square / Random / Fast Random) with a per-voice Delay.
+- **Dual-BBD stereo chorus**: two MN3009 lines swept in opposition, 1.3 to 5.2 ms at 0.48 Hz, as
+  measured on two real JX-3Ps, clipping firmly on loud chords (Off / I authentic / II deeper extra).
 - Not velocity-sensitive, like the original keyboard. HOLD pedal (CC64). Mono/Unison remember held notes.
 - **Drift** modelled on the two master oscillators (DCO-1 vs DCO-2 beat slowly) plus per-voice
   filter/VCA tolerances.
@@ -31,8 +31,8 @@ built for the [Schwung](https://github.com/charlesvestal/schwung) framework.
   style; no dump of the ROM banks is public yet, so these are reconstructions.
 - **The JX-3P factory bank** — patches 33–64 are the original programmable bank C1–D16,
   decoded from Roland's factory data cassette (every record checksum-verified, both tape copies
-  agreeing). Knob positions are the tape's own pot readings; the engine's filter, envelope, VCA
-  and LFO-depth laws were calibrated so the bank speaks at the levels and brightness it was voiced for.
+  agreeing). Knob positions are the tape's own pot readings; the knob laws were measured on
+  filmed JX-3Ps (`docs/jx3p-circuit.md`), so the readings mean what they meant on the hardware.
 - **33 JX-move originals** (65–97; 65 is Init) — pads, brass, keys, bass, leads, sync/metal and FX.
   Loading a patch keeps your octave, tuning, bend range, volume and drift.
 - **Mod wheel = the JX's LFO Trigger**: on a DCO whose LFO switch is off, the wheel brings in

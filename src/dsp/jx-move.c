@@ -23,7 +23,7 @@
 #define N_VOICES      6
 #define TWO_PI        6.28318530717958647692f
 #define PI_F          3.14159265358979323846f
-#define CHORUS_MAXDL  512           /* samples (11.6 ms; the BBD sweep tops out ~5.4 ms) */
+#define CHORUS_MAXDL  512           /* samples (11.6 ms; the BBD sweep tops out at 8.5 ms) */
 #define IDLE_SAMPLES  4096          /* silence after the last voice before render sleeps */
 
 /* The JX-3P CPU refreshes envelopes + LFO and writes every DCO/VCF/VCA CV once
@@ -36,33 +36,48 @@
 /* VCA CV filter: R103/C102 and R104/C103 (100k x 0.022uF) = two 2.2 ms poles */
 #define VCA_RC_COEF   0.010256f     /* 1 - exp(-1 / (0.0022 * 44100)) */
 
-/* VCF resonance feedback passes through the TR103/TR104 differential pair; its
- * tanh-like transfer limits the loop. Level (in DCO units) where it bends. */
-#define FB_SAT        0.8f
+/* Laws below: [M] measured on filmed JX-3Ps with the PG-200 knobs in view,
+ * [S] from the schematic / service notes. See docs/jx3p-circuit.md. */
 
-#define LOG2_1000     9.965784f     /* octaves spanned by the 0..1 cutoff law */
-
-/* Filter laws (calibrated against the factory C/D bank — see CLAUDE.md). The VCF CV
- * is a sum in octaves: CUTOFF knob + ENV Mod x ENV + LFO Mod x LFO + Pitch Follow x
- * KCV, where the JX's key CV is 0 at the bottom key. */
-#ifndef CUT_F0
-#define CUT_F0        60.0f         /* Hz at Cutoff 0 */
-#endif
-#ifndef CUT_OCT
-#define CUT_OCT       9.0f     /* octaves across the Cutoff knob */
-#endif
-#ifndef ENV_OCT
-#define ENV_OCT       7.0f     /* octaves of sweep at ENV Mod 10 */
-#endif
-#ifndef LFO_OCT
-#define LFO_OCT       7.0f     /* octaves (peak) at LFO Mod 10 */
-#endif
-#ifndef KCV_REF
+/* VCF CV = one 12-bit DAC word spanning 12 octaves at the IR3109 [S: 4.7 V x
+ * 555R/12.06k / 18 mV per octave], so CUTOFF and ENV Mod both reach across all of
+ * it: 13.5 Hz x 2^(11.9 x (cutoff + env x ENV Mod)) [M], and the sum clips at the
+ * DAC's ends. Pitch Follow 10 tracks 106 % [M], from the bottom key. */
+#define CUT_F0        13.5f         /* Hz at Cutoff 0 */
+#define CUT_OCT       11.9f         /* octaves across Cutoff, and across ENV Mod */
+#define DAC_OCT       12.0f         /* the DAC's whole span */
+#define KF_SLOPE      1.06f         /* octaves per octave at Pitch Follow 10 */
 #define KCV_REF       36.0f         /* MIDI note where the key CV is 0 */
+#define LFO_VCF_OCT   3.1f          /* +-octaves at LFO Mod 10, square law [M] */
+#define LFO_DCO_ST    2.36f         /* +-semitones at LFO Depth 10, square law [M] */
+#define ENV_DCO_ST    24.0f         /* semitones at ENV Depth 10, linear [M] */
+/* CV smoothing C104 0.47u x (6.8k || 5.25k) = 1.4 ms [S] */
+#define VCF_CV_COEF   0.0162f
+
+/* Resonance: TR103/TR104, two transistors back to back, carry the feedback. Their
+ * current saturates once the filter output passes a few hundred mV, which holds the
+ * self-oscillation 12 dB under a full saw [M]. Units: 1 = a full-scale saw. */
+#ifndef FB_SAT
+#define FB_SAT        0.30f
 #endif
-#ifndef HPF_FMAX
-#define HPF_FMAX      800.0f       /* Hz at HPF 10 (20 Hz at 0) */
+#ifndef RESO_K
+#define RESO_K        4.8f          /* loop gain at Resonance 10 (rings above 4) */
 #endif
+
+/* VCA: one transistor (TR101) used as a variable resistor, so its current follows
+ * exp(v): the gain is larger on one polarity. h2 = -37 dB on the resonance sine [M]. */
+#define VCA_CURVE     0.20f
+
+/* Source levels at the mixer, saw = 1. Square: 5 V / 12k against 12 V / 22k [S],
+ * +1.9 dB at the fundamental [M]. Noise: 0.25 by the schematic, 0.11 on video 1. */
+#define SQ_LEVEL      0.62f
+#define NOISE_LEVEL   0.20f
+
+/* HPF: OTA one-pole, its bias current linear in the CV: 286 Hz per volt with 66 Hz
+ * of offset, 4.7 V at HPF 10 [S]. The coupling capacitors leave ~3 Hz. */
+#define HPF_HZ        1344.0f
+#define HPF_OFFS      66.0f
+#define HPF_MIN       3.0f
 
 /* Panel knobs are smoothed with a 10 ms one-pole so turning them never zippers.
  * Knob values are re-applied to pitch and cutoff every KNOB_TICK samples, on top
@@ -70,11 +85,12 @@
 #define SM_COEF       0.0022650f    /* 1 - exp(-1 / (0.010 * 44100)) */
 #define KNOB_TICK     32            /* 0.73 ms */
 
-/* JX "pulse": the DCO integrator over-biased to a fixed (maximum) charge current,
- * so its ramp to the rail lasts a fixed TIME rather than a fixed duty — thin at
- * low notes, fuller up high (service notes + waveform chart). The time is
- * estimated from the DCO-CV ceiling (~top of the range); tune on device. */
-#define JX_PULSE_T    0.00018f      /* seconds */
+/* The integrator (C115): after each reset TR108 holds it for the ~30 us its base
+ * pulse lasts, then it charges. JX "pulse" is the same integrator at the maximum
+ * charge current, so it reaches the rail in a fixed ~80 us and stays there: a thin
+ * pulse of fixed TIME (area = 70 us of full swing at any note [M]). */
+#define JX_HOLD_T     0.000030f     /* seconds */
+#define JX_PULSE_T    0.000080f     /* seconds */
 
 /* ── small helpers ──────────────────────────────────────────────────────── */
 
@@ -122,6 +138,19 @@ static inline float biquad(biquad_t *q, float x) {
     return y;
 }
 
+/* The VCR transistor's exponential, to third order. */
+static inline float vca_curve(float x) {
+    x = clampf(x, -3.0f, 3.0f);
+    return x * (1.0f + x * (VCA_CURVE * 0.5f + x * (VCA_CURVE * VCA_CURVE / 6.0f)));
+}
+
+/* MN3009 headroom: clean, then a firm symmetrical clip. The service notes bias it so
+ * that a three-key chord clips both peaks equally. */
+static inline float bbd_clip(float x) {
+    float r = x * x * (1.0f / (1.3f * 1.3f));
+    return x / sqrtf(sqrtf(1.0f + r * r));
+}
+
 /* Output soft limiter: exactly transparent below the knee, then a gentle
  * compression of the overshoot toward a ±1 ceiling. Unlike a blanket tanh it
  * does NOT round normal-level signals, so patches stay clean until they'd clip. */
@@ -138,10 +167,14 @@ static float note_to_freq(float note) {
     return 440.0f * powf(2.0f, (note - 69.0f) / 12.0f);
 }
 
-/* time knob (0..1) -> seconds, exponential 1ms .. maxs */
-static inline float time_knob(float k, float maxs) {
-    return 0.001f * powf(maxs / 0.001f, clampf(k, 0.0f, 1.0f));
-}
+/* Envelope times [M: Attack 2.1 -> 0.11 s, 4.7 -> 0.44 s; Decay 4.9 and Release 4.6
+ * -> tau 0.25 s; Release ~0.5 -> under 10 ms]. The top of the travel is extrapolated. */
+static inline float attack_s(float k)  { return 0.0885f * (expf(3.8f * k) - 1.0f) + 0.0005f; }
+static inline float decay_tau(float k) { return 3.4f * powf(k, 3.5f) + 0.0005f; }
+/* LFO: the CPU adds the knob value to a phase every loop, so the rate is linear [M:
+ * 3.15 -> 2.95 Hz, 4.7 -> 4.39, 5.2 -> 4.87, 6.3 -> 5.5]. */
+static inline float lfo_rate_hz(float k)  { return 0.05f + 9.3f * k; }
+static inline float lfo_delay_time(float k) { return 3.0f * k * k; }
 
 /* xorshift RNG per voice for noise/random-LFO/drift */
 static inline uint32_t xs(uint32_t *s) {
@@ -154,7 +187,7 @@ static inline float xf(uint32_t *s) { return (xs(s) >> 8) * (1.0f / 16777216.0f)
 enum { WV1_PULSE, WV1_SQUARE, WV1_SAW };                 /* DCO-1 */
 enum { WV2_PULSE, WV2_SQUARE, WV2_SAW, WV2_NOISE };      /* DCO-2 */
 enum { XM_OFF, XM_SYNC, XM_METAL };
-enum { LFO_SINE, LFO_SQUARE, LFO_RANDOM };
+enum { LFO_SINE, LFO_SQUARE, LFO_RANDOM, LFO_FASTRND };
 enum { VCA_ENV, VCA_GATE };
 enum { CHO_OFF, CHO_I, CHO_II };
 enum { POLY_6, POLY_UNISON, POLY_MONO };
@@ -163,7 +196,7 @@ static const char *RANGE_NAMES[3] = {"16'", "8'", "4'"};
 static const char *WV1_NAMES[3]   = {"Pulse", "Square", "Saw"};
 static const char *WV2_NAMES[4]   = {"Pulse", "Square", "Saw", "Noise"};
 static const char *XM_NAMES[3]    = {"Off", "Sync", "Metal"};
-static const char *LFOW_NAMES[3]  = {"Sine", "Square", "Random"};
+static const char *LFOW_NAMES[4]  = {"Sine", "Square", "Random", "Fast Rnd"};
 static const char *VCA_NAMES[2]   = {"ENV", "Gate"};
 static const char *POL_NAMES[2]   = {"Pos", "Neg"};
 static const char *CHO_NAMES[3]   = {"Off", "I", "II"};
@@ -203,6 +236,7 @@ typedef struct {
     float  lfo_h;           /* LFO (after delay fade) held from the last CPU loop */
     float  bend_h;          /* bender held from the last CPU loop */
     float  k_f1, k_f2;      /* DCO frequencies, Hz (counter reload) */
+    float  k_w1, k_w2;      /* saw charge time, cycles (DAC offset error) */
     float  a_t;             /* VCF coefficient written to the S/H */
     float  vca_t;           /* VCA CV written to the S/H */
 
@@ -213,7 +247,7 @@ typedef struct {
     float  dcb_x1, dcb_y1;  /* DC blocker (the time-fixed pulse carries an offset) */
 
     /* analog component tolerances, fixed per voice (scaled by Drift) */
-    float  tol_vcf, tol_vca;
+    float  tol_vcf, tol_vca, tol_saw;
 
     uint32_t rng;
 } voice_t;
@@ -293,6 +327,7 @@ typedef struct {
         float src_mix, vca_level, volume, sustain;
         float lfo_pitch, env_pitch, tune2, fine2, master_tune;
     } sm;
+    float mix_g1, mix_g2;       /* DCO-1 / DCO-2 gains through TR106 / TR105 */
     int   sm_ready;             /* 0 until the first block snaps sm to the knobs */
 
     /* BBD chorus: shared pre-filter, two MN3009 channels swept in anti-phase */
@@ -334,6 +369,7 @@ static void *create_instance(const char *module_dir, const char *json_defaults) 
         v->rng = 0x9e3779b9u * (i + 1) ^ (uint32_t)(uintptr_t)s;
         v->tol_vcf = xf(&v->rng);
         v->tol_vca = xf(&v->rng);
+        v->tol_saw = xf(&v->rng);
         v->a = -1.0f;
     }
     set_defaults(s);
@@ -519,8 +555,8 @@ static void on_midi(void *instance, const uint8_t *msg, int len, int source) {
  *            rail in a fixed time and holds there until reset ("pulse-like
  *            sawtooth"). Width is fixed in time, not duty.
  *  - SQUARE: the raw 8253 rectangular.
- * Both ramp shapes are one law: v = -1 + 2*min(r/w, 1), with w = 1 for the saw and
- * w = f*JX_PULSE_T for the pulse.
+ * Both ramp shapes are one law: v = -1 + 2*clamp((r-h)/w, 0, 1), with w = 1 for the
+ * saw, w = f*JX_PULSE_T for the pulse, and h = f*JX_HOLD_T, the reset dwell.
  *
  * Band-limiting is exact-event: every discontinuity (counter wrap, rectangular
  * edge, sync/metal reset) gets a step residual and every slope corner (pulse ramp
@@ -531,16 +567,16 @@ static void on_midi(void *instance, const uint8_t *msg, int len, int source) {
 
 enum { SH_RAMP, SH_SQUARE };
 
-static inline float dco_naive(const dco_t *d, int shape, float w) {
+static inline float dco_naive(const dco_t *d, int shape, float w, float h) {
     if (shape == SH_SQUARE) return d->c < 0.5f ? -1.0f : 1.0f;
-    float x = d->r / w;
-    return x < 1.0f ? -1.0f + 2.0f * x : 1.0f;
+    float x = (d->r - h) / w;
+    return x <= 0.0f ? -1.0f : x < 1.0f ? -1.0f + 2.0f * x : 1.0f;
 }
 
 /* ramp slope in output units per sample */
-static inline float dco_slope(const dco_t *d, int shape, float w, float dt) {
+static inline float dco_slope(const dco_t *d, int shape, float w, float h, float dt) {
     if (shape == SH_SQUARE) return 0.0f;
-    return (w >= 1.0f || d->r < w) ? 2.0f * dt / w : 0.0f;
+    return (d->r >= h && d->r < h + w) ? 2.0f * dt / w : 0.0f;
 }
 
 /* Unit-step residual (band-limited step minus ideal step), cubic B-spline
@@ -575,41 +611,43 @@ static inline void blep_kink(float *acc, float dm, float f) {
 }
 
 /* Integrator (and, if reset_counter, counter) reset at the event. */
-static inline void dco_reset(dco_t *d, int shape, float w, float dt, int reset_counter,
+static inline void dco_reset(dco_t *d, int shape, float w, float h, float dt, int reset_counter,
                              float f, float *acc) {
-    float v0 = dco_naive(d, shape, w), m0 = dco_slope(d, shape, w, dt);
+    float v0 = dco_naive(d, shape, w, h), m0 = dco_slope(d, shape, w, h, dt);
     if (reset_counter) d->c = 0.0f;
     d->r = 0.0f;
-    blep_step(acc, dco_naive(d, shape, w) - v0, f);
-    blep_kink(acc, dco_slope(d, shape, w, dt) - m0, f);
+    blep_step(acc, dco_naive(d, shape, w, h) - v0, f);
+    blep_kink(acc, dco_slope(d, shape, w, h, dt) - m0, f);
 }
 
 /* Advance len samples starting t0 into the current sample, correcting every
  * discontinuity crossed: counter wrap (falling edge -> integrator reset), the
- * rectangular's rising edge at c = 0.5, and the pulse ramp reaching the rail. */
-static void dco_advance(dco_t *d, float dt, float len, float t0, int shape, float w,
+ * rectangular's rising edge at c = 0.5, the end of the reset dwell, and the ramp
+ * reaching the rail. */
+static void dco_advance(dco_t *d, float dt, float len, float t0, int shape, float w, float h,
                         float *acc) {
     float t = 0.0f;
     for (int guard = 0; guard < 8; guard++) {
         float tn = (1.0f - d->c) / dt, te = 1e9f, tk = 1e9f;
         int ev = 0;
         if (shape == SH_SQUARE && d->c < 0.5f)          te = (0.5f - d->c) / dt;
-        if (shape == SH_RAMP && w < 1.0f && d->r < w)   tk = (w - d->r) / dt;
+        float corner = d->r < h ? h : h + w;            /* the ramp's next slope corner */
+        if (shape == SH_RAMP && d->r < corner)          tk = (corner - d->r) / dt;
         if (te < tn) { tn = te; ev = 1; }
         if (tk < tn) { tn = tk; ev = 2; }
         if (tn > len - t) { d->c += dt * (len - t); d->r += dt * (len - t); return; }
-        float m0 = dco_slope(d, shape, w, dt);
+        float m0 = dco_slope(d, shape, w, h, dt);
         d->c += dt * tn; d->r += dt * tn; t += tn;
         float f = clampf(1.0f - (t0 + t), 0.0f, 1.0f);
         if (ev == 0) {
             d->c = 1.0f;                       /* exact, for the "before" value */
-            dco_reset(d, shape, w, dt, 1, f, acc);
+            dco_reset(d, shape, w, h, dt, 1, f, acc);
         } else if (ev == 1) {
             d->c = 0.5f;
             blep_step(acc, 2.0f, f);
         } else {
-            d->r = w;
-            blep_kink(acc, 0.0f - m0, f);
+            d->r = corner;
+            blep_kink(acc, dco_slope(d, shape, w, h, dt) - m0, f);
         }
     }
 }
@@ -617,19 +655,19 @@ static void dco_advance(dco_t *d, float dt, float len, float t0, int shape, floa
 /* One output sample (two samples late). ext_t in [0,1] is the time of an
  * external reset (DCO-1's falling edge) or <0 for none; reset_counter selects
  * SYNC (counter + integrator) versus METAL (integrator only). */
-static inline float dco_tick(dco_t *d, float dt, int shape, float w,
+static inline float dco_tick(dco_t *d, float dt, int shape, float w, float h,
                              float ext_t, int reset_counter) {
     float acc[4] = {0.0f, 0.0f, 0.0f, 0.0f};
     if (ext_t >= 0.0f) {
-        dco_advance(d, dt, ext_t, 0.0f, shape, w, acc);
-        dco_reset(d, shape, w, dt, reset_counter, 1.0f - ext_t, acc);
-        dco_advance(d, dt, 1.0f - ext_t, ext_t, shape, w, acc);
+        dco_advance(d, dt, ext_t, 0.0f, shape, w, h, acc);
+        dco_reset(d, shape, w, h, dt, reset_counter, 1.0f - ext_t, acc);
+        dco_advance(d, dt, 1.0f - ext_t, ext_t, shape, w, h, acc);
     } else {
-        dco_advance(d, dt, 1.0f, 0.0f, shape, w, acc);
+        dco_advance(d, dt, 1.0f, 0.0f, shape, w, h, acc);
     }
     float out = d->y2 + acc[0];
     d->y2 = d->y1 + acc[1];
-    d->y1 = dco_naive(d, shape, w) + d->carry + acc[2];
+    d->y1 = dco_naive(d, shape, w, h) + d->carry + acc[2];
     d->carry = acc[3];
     return out;
 }
@@ -637,15 +675,15 @@ static inline float dco_tick(dco_t *d, float dt, int shape, float w,
 /* ── DSP: IR3109 VCF ────────────────────────────────────────────────────────
  * Service notes + main-board schematic: four OTA integrators in IC102 (IR3109),
  * 330 pF each, fed through 68k/560 dividers so the stages run near-linear. The
- * output (pin 15) is fed back through the TR103/TR104 differential pair (the
- * resonance VCA, RESO CV) into the IC103 input summer. There is no passband
+ * output (pin 15) is fed back through TR103/TR104, two transistors back to back used
+ * as a voltage-controlled resistor (RESO CV), into the IC103 input summer. There is no passband
  * compensation, so the bass thins as resonance rises, as on other Roland OTA
  * filters.
  *
  * Model: four TPT one-pole stages with the feedback solved implicitly (zero-delay),
  * so cutoff and resonance stay true across the whole range (a one-sample feedback
  * delay detunes the peak and pushes the loop unstable at high cutoffs), with the
- * differential pair's tanh in the feedback path limiting resonance and
+ * transistor pair's saturation in the feedback path limiting resonance and
  * self-oscillation. */
 static inline float vcf_coef(float cutoff_hz) {
     float fc = clampf(cutoff_hz, 10.0f, SAMPLE_RATE * 0.45f);
@@ -658,8 +696,15 @@ static inline float vcf(voice_t *v, float x, float k) {
     /* linear zero-delay solve for the output, given the stage states */
     float S  = b * (a2 * a * v->s[0] + a2 * v->s[1] + a * v->s[2] + v->s[3]);
     float y4 = (a4 * x + S) / (1.0f + k * a4);
-    /* resonance through the differential pair */
-    float u = x - k * FB_SAT * ftanh(y4 * (1.0f / FB_SAT));
+    /* the feedback pair saturates: one Newton step on y = a4 (x - k sat(y)) + S,
+     * and the feedback read off the same tangent */
+    float fb = 0.0f;
+    if (k > 0.0f) {
+        float t = ftanh(y4 * (1.0f / FB_SAT)), m = k * (1.0f - t * t);
+        float F = y4 - a4 * (x - k * FB_SAT * t) - S;
+        fb = k * FB_SAT * t - m * F / (1.0f + a4 * m);
+    }
+    float u = x - fb;
     for (int i = 0; i < 4; i++) {
         float d = (u - v->s[i]) * a;
         float y = d + v->s[i];
@@ -701,15 +746,15 @@ static void render_block(void *instance, int16_t *out_lr, int frames) {
     }
 
     /* per-block constants for the 10 ms CPU loop */
-    const float atk = time_knob(s->attack, 4.0f);
-    const float kd  = expf(-CTL_DT * 3.0f / time_knob(s->decay, 4.0f));    /* tau = T/3 */
-    const float kr  = expf(-CTL_DT * 3.0f / time_knob(s->release, 8.0f));
-    const float lfo_hz = 0.05f * powf(600.0f, s->lfo_rate);                /* 0.05 .. ~30 Hz */
-    const float lfo_delay_s = time_knob(s->lfo_delay, 3.0f);
+    const float atk = attack_s(s->attack);
+    const float kd  = expf(-CTL_DT / decay_tau(s->decay));
+    const float kr  = expf(-CTL_DT / decay_tau(s->release));
+    const float lfo_hz = lfo_rate_hz(s->lfo_rate);
+    const float lfo_delay_s = lfo_delay_time(s->lfo_delay);
     const float oct = (s->octave - 2) * 12.0f;
     const float drift_st = s->drift * 0.06f;                               /* ≤ ±6 cents */
     /* knob targets for the smoothers */
-    const float hp_g_t = 1.0f - expf(-TWO_PI * 20.0f * powf(HPF_FMAX / 20.0f, s->hpf) / SAMPLE_RATE);
+    const float hp_g_t = 1.0f - expf(-TWO_PI * fmaxf(HPF_MIN, HPF_HZ * s->hpf - HPF_OFFS) / SAMPLE_RATE);
     if (!s->sm_ready) {                    /* first block: start AT the knobs, no glide */
         s->sm.cutoff = s->cutoff; s->sm.resonance = s->resonance; s->sm.env_mod = s->env_mod;
         s->sm.lfo_mod = s->lfo_mod; s->sm.key_follow = s->key_follow; s->sm.hp_g = hp_g_t;
@@ -722,15 +767,16 @@ static void render_block(void *instance, int16_t *out_lr, int frames) {
      * six voices on one note, so it is pulled down. */
     const float mode_gain = (s->poly == POLY_MONO) ? 1.6f : (s->poly == POLY_UNISON) ? 0.85f : 1.0f;
     const float gain_k = OUT_GAIN * mode_gain;
-    /* Sweep = IC2 Schmitt + integrator: +-11.2 V thresholds (R45/R44), C15 0.1u
-     * charged through R43 220k from the R46/R42 divider -> 2.45 s period, 0.41 Hz
-     * (confirmed on Roland's demo audio). Mode II is the approved extra: 2x. */
-    const float cho_rate = (s->chorus == CHO_II) ? 0.83f : 0.41f;          /* Hz */
-    /* BBD clock sweep: I = the JX's 23.9..76.1 kHz (1.7..5.4 ms). II (not on the
-     * hardware) sweeps wider and lower, 15..75 kHz (1.7..8.5 ms; channel 2 to
-     * 10 ms, inside CHORUS_MAXDL): a deeper, faster, clearly different chorus. */
-    const float cho_c   = (s->chorus == CHO_II) ? 45000.0f : 50500.0f;
-    const float cho_dev = (s->chorus == CHO_II) ? 30000.0f : 26600.0f;
+    /* Chorus sweep. Each MN3101 clock is a ramp that a constant current charges up to
+     * the sweep voltage (TR101-104), so its PERIOD, hence the BBD delay, is linear in
+     * the triangle: a VCO of 40-200 kHz (service notes) = 256 periods of delay. Solved
+     * from the left/right ratio of two machines [M]: 3.33 +- 1.87 ms and 3.10 +- 1.80 ms
+     * in opposition, 0.474 and 0.490 Hz. Mode II is the approved extra, not on the
+     * hardware: faster and deeper. */
+    const int   cho2 = (s->chorus == CHO_II);
+    const float cho_rate = cho2 ? 0.90f : 0.482f;                          /* Hz */
+    const float cho_c[2] = {(cho2 ? 5.10f : 3.33f) * 0.001f * SAMPLE_RATE, (cho2 ? 4.90f : 3.10f) * 0.001f * SAMPLE_RATE};
+    const float cho_a[2] = {(cho2 ? 3.40f : 1.87f) * 0.001f * SAMPLE_RATE, (cho2 ? 3.30f : 1.80f) * 0.001f * SAMPLE_RATE};
 
     for (int n = 0; n < frames; n++) {
         /* ---- 10 ms knob smoothing ---- */
@@ -742,7 +788,20 @@ static void render_block(void *instance, int16_t *out_lr, int frames) {
         SMOOTH(tune2, s->tune2);       SMOOTH(fine2, s->fine2);          SMOOTH(master_tune, s->master_tune);
 #undef SMOOTH
         const float sus = s->sm.sustain;
-        const float k = s->sm.resonance * 4.2f;                            /* self-osc above 4 */
+        const float k = s->sm.resonance * RESO_K;                          /* self-osc above 4 */
+
+        /* Source Mix: BAL1/BAL2 bias TR105/TR106 as variable resistors from each DCO's
+         * 56R divider into the shared 1k (R129). BAL1 = 9.4 V x mix, BAL2 = 8.33 - BAL1,
+         * both zener-clamped at 5.1 V: a plateau in the middle, silence at each end. */
+        if ((n & (KNOB_TICK - 1)) == 0) {
+            float b2 = 9.4f * s->sm.src_mix, b1 = 8.33f - b2, g[2];
+            for (int j = 0; j < 2; j++) {
+                float ib = clampf((fminf(j ? b2 : b1, 5.1f) - 0.6f) * (1.0f / 4.5f), 0.0f, 1.0f);
+                g[j] = ib / (120.0f + 56.0f * ib);              /* siemens */
+            }
+            float d = 1.0f / ((g[0] + g[1] + 0.001f) * 0.85f);  /* 0.85 = one DCO alone */
+            s->mix_g1 = g[0] * d; s->mix_g2 = g[1] * d;
+        }
 
         /* ---- the shared LFO, refreshed by the CPU every 10 ms ---- */
         if (--s->lfo_tick <= 0) {
@@ -755,6 +814,7 @@ static void render_block(void *instance, int16_t *out_lr, int frames) {
             switch (s->lfo_wave) {
                 case LFO_SQUARE: s->lfo_val = s->lfo_ph < 0.5f ? 1.0f : -1.0f; break;
                 case LFO_RANDOM: s->lfo_val = s->lfo_rnd; break;
+                case LFO_FASTRND: s->lfo_val = xf(&s->grng); break;     /* B10 position "D" */
                 default: s->lfo_val = sinf(TWO_PI * s->lfo_ph);   /* the JX LFO is a sine */
             }
         }
@@ -795,16 +855,13 @@ static void render_block(void *instance, int16_t *out_lr, int frames) {
                 float env = v->env, lfo = v->lfo_h;
                 /* DCO CV = KCV + LFO + ADSR + BENDER (+ each bank's master clock) */
                 float base = v->note + v->bend_h + s->sm.master_tune * 0.01f + oct + v->detune;
-                /* LFO Depth: cubic law (calibrated on the factory bank, whose vibrato
-                 * settings sit at 2-5 -> ~0.1-1.2 st; 10 -> +-12 st for effects). A DCO
-                 * whose Freq Mod LFO switch is off still gets vibrato from the mod
+                /* A DCO whose Freq Mod LFO switch is off still gets vibrato from the mod
                  * wheel, which plays the JX's LFO Trigger button (manual, Note 2: set
                  * the switches off and the trigger applies the patch's LFO Depth). */
-                float lfo_amt = s->sm.lfo_pitch * s->sm.lfo_pitch * s->sm.lfo_pitch * 12.0f * lfo;
+                float lfo_amt = s->sm.lfo_pitch * s->sm.lfo_pitch * LFO_DCO_ST * lfo;
                 float pit_lfo1 = lfo_amt * (s->fm_lfo1 ? 1.0f : s->mod_wheel);
                 float pit_lfo2 = lfo_amt * (s->fm_lfo2 ? 1.0f : s->mod_wheel);
-                float pit_env = s->sm.env_pitch * s->sm.env_pitch * 24.0f
-                              * (s->pitch_pol ? -env : env);                         /* <= 24 st */
+                float pit_env = s->sm.env_pitch * ENV_DCO_ST * (s->pitch_pol ? -env : env);
                 float n1 = base + RANGE_OCT[s->range1] + s->clk_drift[0] * drift_st
                          + pit_lfo1 + (s->fm_env1 ? pit_env : 0.0f);
                 float n2 = base + RANGE_OCT[s->range2] + s->sm.tune2 + s->sm.fine2 * 0.01f
@@ -813,15 +870,19 @@ static void render_block(void *instance, int16_t *out_lr, int frames) {
                 const float fmax = SAMPLE_RATE * 0.45f;
                 v->k_f1 = clampf(note_to_freq(n1), 1.0f, fmax);
                 v->k_f2 = clampf(note_to_freq(n2), 1.0f, fmax);
+                /* The saw's charge current is a DAC voltage of a few mV per 10 Hz, so
+                 * each voice's DAC offset makes its low saws fall short of the rail, or
+                 * clip on it (service notes, D/A Offset). Scaled by Drift. */
+                float wt = v->tol_saw * s->drift * 13.0f;
+                v->k_w1 = clampf(1.0f - wt / v->k_f1, 0.7f, 1.3f);
+                v->k_w2 = clampf(1.0f + wt / v->k_f2, 0.7f, 1.3f);
 
-                /* VCF CV = KCV + CUTOFF + LFO + ADSR. Pitch Follow 100% = 1:1
-                 * (the cutoff law spans LOG2_1000 octaves per unit). */
-                float oct_cv = s->sm.cutoff * CUT_OCT
-                             + s->sm.key_follow * (v->note + oct - KCV_REF) / 12.0f
-                             + s->sm.env_mod * (s->env_pol ? -env : env) * ENV_OCT
-                             + s->sm.lfo_mod * lfo * LFO_OCT
-                             + v->tol_vcf * s->drift * 0.12f;
-                v->a_t = vcf_coef(CUT_F0 * exp2f(clampf(oct_cv, -4.0f, 16.0f)));  /* clamped in vcf_coef */
+                /* VCF CV = CUTOFF + ADSR + LFO + KCV, summed in the CPU: one DAC word */
+                float oct_cv = CUT_OCT * (s->sm.cutoff + s->sm.env_mod * (s->env_pol ? -env : env))
+                             + s->sm.lfo_mod * s->sm.lfo_mod * LFO_VCF_OCT * lfo
+                             + s->sm.key_follow * KF_SLOPE * (v->note + oct - KCV_REF) / 12.0f;
+                oct_cv = clampf(oct_cv, 0.0f, DAC_OCT) + v->tol_vcf * s->drift * 0.12f;
+                v->a_t = vcf_coef(CUT_F0 * exp2f(oct_cv));
                 if (v->a < 0.0f) v->a = v->a_t;
             }
 
@@ -830,9 +891,10 @@ static void render_block(void *instance, int16_t *out_lr, int frames) {
 
             /* ---- DCO-1 ---- */
             int   sh1 = (s->wave1 == WV1_SQUARE) ? SH_SQUARE : SH_RAMP;
-            float w1  = (s->wave1 == WV1_PULSE) ? f1 * JX_PULSE_T : 1.0f;
+            float w1  = (s->wave1 == WV1_PULSE) ? f1 * JX_PULSE_T : v->k_w1;
             float t1  = (1.0f - v->d1.c) / dt1;     /* DCO-1 falling edge this sample? */
-            float o1  = dco_tick(&v->d1, dt1, sh1, w1, -1.0f, 0);
+            float o1  = dco_tick(&v->d1, dt1, sh1, w1, f1 * JX_HOLD_T, -1.0f, 0);
+            if (sh1 == SH_SQUARE) o1 *= SQ_LEVEL;
 
             /* ---- DCO-2 ----
              * SYNC:  DCO-1's falling edge resets DCO-2's counter AND integrator.
@@ -842,24 +904,25 @@ static void render_block(void *instance, int16_t *out_lr, int frames) {
              *        (Square plays the saw ramp) -> inharmonic, ring-mod-like. */
             float o2;
             if (s->wave2 == WV2_NOISE) {
-                o2 = xf(&v->rng);
+                o2 = NOISE_LEVEL * xf(&v->rng);
             } else {
                 int metal = (s->xmod == XM_METAL);
                 int sh2 = (s->wave2 == WV2_SQUARE && !metal) ? SH_SQUARE : SH_RAMP;
-                float w2 = (s->wave2 == WV2_PULSE) ? f2 * JX_PULSE_T : 1.0f;
+                float w2 = (s->wave2 == WV2_PULSE) ? f2 * JX_PULSE_T : v->k_w2;
                 float ext = (s->xmod != XM_OFF && t1 <= 1.0f) ? t1 : -1.0f;
-                o2 = dco_tick(&v->d2, dt2, sh2, w2, ext, !metal);
+                o2 = dco_tick(&v->d2, dt2, sh2, w2, f2 * JX_HOLD_T, ext, !metal);
+                if (sh2 == SH_SQUARE) o2 *= SQ_LEVEL;
             }
 
             /* BAL (source mix) */
-            float src = lerpf(o1, o2, s->sm.src_mix);
+            float src = o1 * s->mix_g1 + o2 * s->mix_g2;
             /* DC blocker (removes pulse/noise offsets; keeps the DAC AC-coupled) */
             float dcb = src - v->dcb_x1 + 0.9995f * v->dcb_y1;
             v->dcb_x1 = src; v->dcb_y1 = dcb; src = dcb;
 
-            /* ---- VCF (coefficient lightly slewed from its 10 ms S/H steps) ---- */
-            v->a += 0.0224f * (v->a_t - v->a);                 /* ~1 ms */
-            float filt = vcf(v, src, k);
+            /* ---- VCF (its CV through C104, so the 10 ms steps are rounded) ---- */
+            v->a += VCF_CV_COEF * (v->a_t - v->a);
+            float filt = vca_curve(vcf(v, src, k));
 
             /* ---- VCA: CV through its two 2.2 ms RC poles ---- */
             v->vca1 += VCA_RC_COEF * (v->vca_t - v->vca1);
@@ -894,36 +957,34 @@ static void render_block(void *instance, int16_t *out_lr, int frames) {
         float x = biquad(&s->cho_pre[1], biquad(&s->cho_pre[0], mix));
         s->cho_lp += 0.6416f * (x - s->cho_lp);    /* 10k / 2.2n = 7.2 kHz (same on both channels) */
         if (fabsf(s->cho_lp) < 1e-20f) s->cho_lp = 0.0f;
-        s->cho_buf[s->cho_w] = 2.0f * ftanh(0.5f * s->cho_lp)  /* BBD headroom */
+        s->cho_buf[s->cho_w] = bbd_clip(s->cho_lp)
                              + 0.00008f * xf(&s->grng);         /* MN3009 noise floor */
 
         s->cho_ph += cho_rate / SAMPLE_RATE;
         if (s->cho_ph >= 1.0f) s->cho_ph -= 1.0f;
         float tri = 2.0f * fabsf(2.0f * s->cho_ph - 1.0f) - 1.0f;          /* -1..1 */
 
-        /* The sweep drives each clock VCO linearly; an MN3009 (256 stages) delays
-         * 256 / (2 f_clk), so the delay curve is 1/(triangle): ~1.66 .. 5.35 ms. */
         float wet[2];
         for (int c = 0; c < 2; c++) {
-            /* channel 2 runs ~15% slower: the two clock VCOs are trimmed apart
-             * (VR8/VR9, part tolerances) -- fitted to Roland's demo audio, it is
-             * what gives the JX its once-per-sweep swell, even summed to mono */
-            float fclk = (cho_c + cho_dev * (c ? -tri : tri)) * (c ? 0.85f : 1.0f);
-            float d = (SAMPLE_RATE * 128.0f) / fclk;                        /* samples */
-            float rp = (float)s->cho_w - d;
+            float rp = (float)s->cho_w - (cho_c[c] + cho_a[c] * (c ? -tri : tri));
             if (rp < 0.0f) rp += CHORUS_MAXDL;
             int ip = (int)rp; float fp = rp - ip;
-            float tap = lerpf(s->cho_buf[ip], s->cho_buf[(ip + 1) & (CHORUS_MAXDL - 1)], fp);
+            /* 4-point Lagrange: a linear tap would dull the treble as it sweeps */
+            float p0 = s->cho_buf[(ip - 1) & (CHORUS_MAXDL - 1)], p1 = s->cho_buf[ip & (CHORUS_MAXDL - 1)];
+            float p2 = s->cho_buf[(ip + 1) & (CHORUS_MAXDL - 1)], p3 = s->cho_buf[(ip + 2) & (CHORUS_MAXDL - 1)];
+            float m = fp - 1.0f, q = fp - 2.0f, r = fp + 1.0f;
+            float tap = -fp * m * q * (1.0f / 6.0f) * p0 + r * m * q * 0.5f * p1
+                      - r * fp * q * 0.5f * p2 + r * fp * m * (1.0f / 6.0f) * p3;
             wet[c] = biquad(&s->cho_post[c][1], biquad(&s->cho_post[c][0], tap));
         }
         s->cho_w = (s->cho_w + 1) & (CHORUS_MAXDL - 1);
 
         float l = mix, r = mix;
-        /* Output mixer IC8: dry via R19/R22 47k, BBD via R21/R23 39k, 100k feedback
-         * -> the wet channel sits 1.2x (+1.6 dB) above the dry. */
+        /* Output mixer IC8: dry via R19/R22 47k, BBD via R21/R23 39k. With the MN3009's
+         * own gain the wet sits 1.4x above the dry [M, both machines]. */
         if (s->chorus != CHO_OFF) {
-            l = mix * 0.6f + wet[0] * 0.723f;
-            r = mix * 0.6f + wet[1] * 0.723f;
+            l = mix * 0.55f + wet[0] * 0.77f;
+            r = mix * 0.55f + wet[1] * 0.77f;
         }
 
         /* output stage: transparent soft limiter + hard-clamp guard */
@@ -991,38 +1052,38 @@ static const preset_t PRESETS[] = {
   *    panel; settings voiced on this engine after Roland's own C/D programming style
   *    (LFO Trigger vibrato, fine-detuned DCO pairs, chorus on) and descriptions of each
   *    sound. Replace with a tape dump of A/B copied into C/D when available. */
- {"A1 String I",         R8,WS, R8,WS, XM_OFF, 0, 14, 0.500f, 0.300f,0.000f, 0, 0, 0, 0, 0,  0.100f,0.550f,0.100f,0.000f,0.080f,0.550f, 0, VCA_ENV, 0.320f,0.450f,0.900f,0.500f, LFO_SINE, 0.750f,0.300f,0.344f, CHO_I, POLY_6},
- {"A2 String II",        R8,WS, R8, WS, XM_OFF, 0, 17, 0.500f, 0.300f,0.000f, 0, 0, 0, 0, 0,  0.200f,0.560f,0.100f,0.000f,0.050f,0.550f, 0, VCA_ENV, 0.150f,0.400f,0.850f,0.420f, LFO_SINE, 0.750f,0.300f,0.391f, CHO_I, POLY_6},
- {"A3 Organ I",          R8,WQ, R4,WQ, XM_OFF, 0, 2, 0.450f, 0.250f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.320f,0.300f,0.000f,0.380f,0.750f, 0, VCA_GATE, 0.000f,0.380f,0.000f,0.080f, LFO_SINE, 0.700f,0.000f,0.317f, CHO_I, POLY_6},
- {"A4 Organ II",         R8,WP, R4,WQ, XM_OFF, 0, 3, 0.500f, 0.250f,0.000f, 0, 0, 0, 0, 0,  0.100f,0.300f,0.200f,0.000f,0.300f,0.750f, 0, VCA_GATE, 0.000f,0.300f,0.000f,0.080f, LFO_SINE, 0.700f,0.000f,0.360f, CHO_I, POLY_6},
- {"A5 Organ III",        R16,WQ, R4,WQ, XM_OFF, 7, 4, 0.450f, 0.000f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.520f,0.050f,0.000f,0.050f,0.600f, 0, VCA_ENV, 0.150f,0.000f,1.000f,0.400f, LFO_SINE, 0.700f,0.000f,0.225f, CHO_I, POLY_6},
- {"A6 Brass I",          R8,WS, R8,WS, XM_OFF, 0, 12, 0.500f, 0.250f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.250f,0.200f,0.000f,0.550f,0.550f, 0, VCA_ENV, 0.150f,0.620f,0.550f,0.620f, LFO_SINE, 0.750f,0.300f,0.727f, CHO_I, POLY_6},
- {"A7 Brass II",         R8,WS, R8, WS, XM_OFF, 0, 10, 0.500f, 0.250f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.060f,0.200f,0.000f,0.480f,0.550f, 0, VCA_ENV, 0.060f,0.900f,0.200f,0.380f, LFO_SINE, 0.750f,0.300f,0.757f, CHO_I, POLY_6},
- {"A8 Electric Piano I", R8,WQ, R4,WQ, XM_OFF, 0, 5, 0.300f, 0.000f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.150f,0.150f,0.060f,0.250f,0.800f, 0, VCA_ENV, 0.000f,0.900f,0.450f,0.520f, LFO_SINE, 0.600f,0.000f,0.379f, CHO_I, POLY_6},
- {"A9 Electric Piano II", R8, WS, R8,WQ, XM_OFF, 0, 5, 0.500f, 0.000f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.030f,0.550f,0.000f,0.450f,0.800f, 0, VCA_ENV, 0.000f,0.580f,0.100f,0.420f, LFO_SINE, 0.600f,0.000f,1.000f,   CHO_I, POLY_6},
- {"A10 Clav",            R8,WP, R4,WP, XM_OFF, 0, 6, 0.500f, 0.000f,0.000f, 0, 0, 0, 0, 0,  0.100f,0.080f,0.450f,0.000f,0.400f,1.000f, 0, VCA_ENV, 0.000f,0.830f,0.050f,0.250f, LFO_SINE, 0.600f,0.000f,0.869f,   CHO_I, POLY_6},
- {"A11 Harpsichord",     R8,WS, R4,WP, XM_OFF, 0, 4, 0.500f, 0.000f,0.000f, 0, 0, 0, 0, 0,  0.300f,0.650f,0.150f,0.000f,0.250f,1.000f, 0, VCA_ENV, 0.000f,0.880f,0.000f,0.550f, LFO_SINE, 0.600f,0.000f,0.900f, CHO_I, POLY_6},
- {"A12 Vibraphone",      R4,WQ, R8,WQ, XM_OFF, 0, 0, 0.350f, 0.000f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.050f,0.300f,0.120f,0.150f,1.000f, 0, VCA_ENV, 0.000f,0.880f,0.000f,0.720f, LFO_SINE, 0.620f,0.000f,0.323f, CHO_I, POLY_6},
- {"A13 Chime",           R8,WQ, R4,WS, XM_METAL, 7, 0, 0.550f, 0.000f,0.000f, 0, 0, 0, 0, 0,  0.050f,0.330f,0.250f,0.000f,0.350f,1.000f, 0, VCA_ENV, 0.000f,0.950f,0.350f,0.850f, LFO_SINE, 0.600f,0.000f,0.553f, CHO_I, POLY_6},
- {"A14 Celesta",         R4,WQ, R4,WP, XM_OFF, 12, 0, 0.300f, 0.000f,0.000f, 0, 0, 0, 0, 0,  0.100f,0.350f,0.600f,0.000f,0.350f,1.000f, 0, VCA_ENV, 0.000f,0.870f,0.000f,0.660f, LFO_SINE, 0.600f,0.000f,0.627f, CHO_I, POLY_6},
- {"A15 Accordion",       R8,WP, R8,WP, XM_OFF, 0, 14, 0.500f, 0.000f,0.000f, 0, 0, 0, 0, 0,  0.100f,0.420f,0.150f,0.000f,0.050f,0.600f, 0, VCA_ENV, 0.100f,0.000f,1.000f,0.200f, LFO_SINE, 0.600f,0.000f,0.526f,   CHO_I, POLY_6},
- {"A16 Voice",           R8,WS, R8,WS, XM_OFF, 0, 6, 0.500f, 0.450f,0.000f, 0, 1, 0, 1, 0,  0.050f,0.460f,0.600f,0.000f,0.000f,0.300f, 0, VCA_ENV, 0.300f,0.500f,0.950f,0.500f, LFO_SINE, 0.750f,0.300f,0.666f, CHO_I, POLY_6},
- {"B1 Violin",           R8,WS, R8,WS, XM_OFF, 0, 8, 0.500f, 0.300f,0.000f, 0, 1, 0, 1, 0,  0.200f,0.350f,0.150f,0.000f,0.200f,0.600f, 0, VCA_ENV, 0.300f,0.500f,0.800f,0.350f, LFO_SINE, 0.740f,0.550f,0.435f,   CHO_I, POLY_6},
- {"B2 Flute",            R8,WQ, R8,WN, XM_OFF, 0, 0, 0.150f, 0.250f,0.000f, 0, 1, 0, 0, 0,  0.000f,0.300f,0.100f,0.000f,0.150f,0.900f, 0, VCA_ENV, 0.200f,0.400f,0.850f,0.250f, LFO_SINE, 0.720f,0.500f,0.196f, CHO_I, POLY_6},
- {"B3 Oboe",             R8,WP, R8,WP, XM_OFF, 0, 0, 0.500f, 0.200f,0.000f, 0, 1, 0, 1, 0,  0.300f,0.420f,0.350f,0.000f,0.100f,0.800f, 0, VCA_ENV, 0.120f,0.400f,0.800f,0.200f, LFO_SINE, 0.720f,0.500f,1.000f,   CHO_I, POLY_6},
- {"B4 Song Whistle",     R4,WQ, R4,WQ, XM_OFF, 0, 0, 0.000f, 0.300f,0.000f, 0, 1, 0, 0, 0,  0.000f,0.300f,0.550f,0.000f,0.100f,1.000f, 0, VCA_ENV, 0.200f,0.300f,0.900f,0.300f, LFO_SINE, 0.720f,0.400f,0.356f, CHO_I, POLY_6},
- {"B5 Synth Brass I",    R8,WS, R8,WS, XM_OFF, 0, 14, 0.500f, 0.250f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.200f,0.100f,0.000f,0.600f,0.600f, 0, VCA_ENV, 0.200f,0.620f,0.550f,0.550f, LFO_SINE, 0.750f,0.300f,0.570f, CHO_I, POLY_6},
- {"B6 Synth Brass II",   R16,WS, R8,WS, XM_OFF, 0, 12, 0.500f, 0.250f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.250f,0.200f,0.000f,0.500f,0.600f, 0, VCA_ENV, 0.300f,0.600f,0.600f,0.600f, LFO_SINE, 0.750f,0.300f,0.846f, CHO_I, POLY_6},
- {"B7 Dist Guitar",      R8,WS, R8,WQ, XM_OFF, 7, 0, 0.500f, 0.250f,0.000f, 0, 0, 0, 0, 0,  0.050f,0.550f,0.250f,0.000f,0.200f,0.600f, 0, VCA_ENV, 0.000f,0.900f,0.500f,0.300f, LFO_SINE, 0.750f,0.300f,0.800f,   CHO_I, POLY_6},
- {"B8 Juicy Funk",       R8,WS, R8,WS, XM_OFF, 0, 15, 0.500f, 0.250f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.380f,0.550f,0.000f,0.450f,0.700f, 0, VCA_ENV, 0.000f,0.800f,0.250f,0.350f, LFO_SINE, 0.750f,0.300f,1.000f, CHO_I, POLY_6},
- {"B9 Filter Flow",      R8,WS, R8,WS, XM_OFF, 0, 14, 0.500f, 0.200f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.300f,0.700f,0.250f,0.150f,0.600f, 0, VCA_ENV, 0.500f,0.700f,0.700f,0.700f, LFO_SINE, 0.350f,0.300f,0.694f, CHO_I, POLY_6},
- {"B10 Fat Fifth",       R16,WS, R16,WS, XM_OFF, 7, 12, 0.500f, 0.250f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.300f,0.250f,0.000f,0.400f,0.600f, 0, VCA_ENV, 0.050f,0.600f,0.500f,0.350f, LFO_SINE, 0.750f,0.300f,0.931f, CHO_I, POLY_6},
- {"B11 Sync Wah",        R8,WS, R8,WS, XM_SYNC, 5, 0, 0.800f, 0.000f,0.400f, 0, 0, 0, 0, 1,  0.000f,0.460f,0.450f,0.000f,0.400f,0.600f, 0, VCA_ENV, 0.000f,0.450f,0.200f,0.300f, LFO_SINE, 0.750f,0.000f,1.000f, CHO_I, POLY_6},
- {"B12 Sync Sweep",      R8,WS, R8,WS, XM_SYNC, 0, 0, 0.800f, 0.000f,0.600f, 0, 0, 0, 0, 1,  0.000f,0.500f,0.100f,0.000f,0.100f,0.600f, 0, VCA_ENV, 0.450f,0.700f,0.300f,0.400f, LFO_SINE, 0.750f,0.000f,0.529f, CHO_I, POLY_6},
- {"B13 Funky Clav",      R8,WP, R4,WP, XM_OFF, 0, 0, 0.500f, 0.000f,0.000f, 0, 0, 0, 0, 0,  0.300f,0.420f,0.550f,0.000f,0.550f,1.000f, 0, VCA_ENV, 0.000f,0.800f,0.050f,0.200f, LFO_SINE, 0.600f,0.000f,1.000f,   CHO_I, POLY_6},
- {"B14 Pulsar",          R8,WS, R8,WQ, XM_OFF, 0, 6, 0.500f, 0.000f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.350f,0.600f,0.350f,0.100f,0.600f, 0, VCA_ENV, 0.300f,0.500f,0.800f,0.600f, LFO_RANDOM, 0.750f,0.000f,0.500f, CHO_I, POLY_6},
- {"B15 Planet",          R8,WS, R4,WS, XM_METAL, 3, 0, 0.600f, 0.450f,0.000f, 0, 0, 0, 1, 0,  0.000f,0.400f,0.500f,0.000f,0.150f,0.600f, 0, VCA_ENV, 0.400f,0.700f,0.700f,0.800f, LFO_SINE, 0.550f,0.000f,0.858f, CHO_I, POLY_6},
- {"B16 Jet",             R8,WS, R8,WN, XM_OFF, 0, 0, 1.000f, 0.000f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.100f,0.850f,0.350f,0.500f,0.000f, 0, VCA_ENV, 0.800f,0.900f,0.400f,0.900f, LFO_SINE, 0.200f,0.000f,0.629f, CHO_I, POLY_6},
+ {"A1 String I",         R8,WS, R8,WS, XM_OFF, 0, 14, 0.500f, 0.371f,0.000f, 0, 0, 0, 0, 0,  0.071f,0.597f,0.088f,0.000f,0.047f,0.519f, 0, VCA_ENV, 0.039f,0.208f,0.900f,0.258f, LFO_SINE, 0.646f,0.061f,0.304f, CHO_I, POLY_6},
+ {"A2 String II",        R8,WS, R8, WS, XM_OFF, 0, 17, 0.500f, 0.371f,0.000f, 0, 0, 0, 0, 0,  0.080f,0.604f,0.088f,0.000f,0.029f,0.519f, 0, VCA_ENV, 0.010f,0.185f,0.850f,0.210f, LFO_SINE, 0.646f,0.061f,0.294f, CHO_I, POLY_6},
+ {"A3 Organ I",          R8,WQ, R4,WQ, XM_OFF, 0, 2, 0.450f, 0.282f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.423f,0.263f,0.000f,0.224f,0.708f, 0, VCA_GATE, 0.000f,0.176f,0.000f,0.088f, LFO_SINE, 0.468f,0.000f,0.374f, CHO_I, POLY_6},
+ {"A4 Organ II",         R8,WP, R4,WQ, XM_OFF, 0, 3, 0.500f, 0.282f,0.000f, 0, 0, 0, 0, 0,  0.071f,0.408f,0.175f,0.000f,0.176f,0.708f, 0, VCA_GATE, 0.000f,0.146f,0.000f,0.088f, LFO_SINE, 0.468f,0.000f,0.407f, CHO_I, POLY_6},
+ {"A5 Organ III",        R16,WQ, R4,WQ, XM_OFF, 7, 4, 0.450f, 0.000f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.574f,0.044f,0.000f,0.029f,0.566f, 0, VCA_ENV, 0.010f,0.072f,1.000f,0.200f, LFO_SINE, 0.468f,0.000f,0.237f, CHO_I, POLY_6},
+ {"A6 Brass I",          R8,WS, R8,WS, XM_OFF, 0, 12, 0.500f, 0.282f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.370f,0.175f,0.000f,0.324f,0.519f, 0, VCA_ENV, 0.010f,0.311f,0.550f,0.352f, LFO_SINE, 0.646f,0.061f,0.534f, CHO_I, POLY_6},
+ {"A7 Brass II",         R8,WS, R8, WS, XM_OFF, 0, 10, 0.500f, 0.282f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.226f,0.175f,0.000f,0.282f,0.519f, 0, VCA_ENV, 0.005f,0.604f,0.200f,0.190f, LFO_SINE, 0.646f,0.061f,0.433f, CHO_I, POLY_6},
+ {"A8 Electric Piano I", R8,WQ, R4,WQ, XM_OFF, 0, 5, 0.300f, 0.000f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.294f,0.131f,0.368f,0.147f,0.755f, 0, VCA_ENV, 0.000f,0.604f,0.450f,0.272f, LFO_SINE, 0.244f,0.000f,0.346f, CHO_I, POLY_6},
+ {"A9 Electric Piano II", R8, WS, R8,WQ, XM_OFF, 0, 5, 0.500f, 0.000f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.204f,0.481f,0.000f,0.265f,0.755f, 0, VCA_ENV, 0.000f,0.283f,0.100f,0.210f, LFO_SINE, 0.244f,0.000f,1.000f,   CHO_I, POLY_6},
+ {"A10 Clav",            R8,WP, R4,WP, XM_OFF, 0, 6, 0.500f, 0.000f,0.000f, 0, 0, 0, 0, 0,  0.071f,0.241f,0.394f,0.000f,0.235f,0.943f, 0, VCA_ENV, 0.000f,0.512f,0.050f,0.136f, LFO_SINE, 0.244f,0.000f,0.688f,   CHO_I, POLY_6},
+ {"A11 Harpsichord",     R8,WS, R4,WP, XM_OFF, 0, 4, 0.500f, 0.000f,0.000f, 0, 0, 0, 0, 0,  0.094f,0.672f,0.131f,0.000f,0.147f,0.943f, 0, VCA_ENV, 0.000f,0.576f,0.000f,0.294f, LFO_SINE, 0.244f,0.000f,0.457f, CHO_I, POLY_6},
+ {"A12 Vibraphone",      R4,WQ, R8,WQ, XM_OFF, 0, 0, 0.350f, 0.000f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.219f,0.263f,0.521f,0.088f,0.943f, 0, VCA_ENV, 0.000f,0.576f,0.000f,0.455f, LFO_SINE, 0.278f,0.000f,0.479f, CHO_I, POLY_6},
+ {"A13 Chime",           R8,WQ, R4,WS, XM_METAL, 7, 0, 0.550f, 0.000f,0.000f, 0, 0, 0, 0, 0,  0.067f,0.430f,0.219f,0.000f,0.206f,0.943f, 0, VCA_ENV, 0.000f,0.680f,0.350f,0.635f, LFO_SINE, 0.244f,0.000f,0.415f, CHO_I, POLY_6},
+ {"A14 Celesta",         R4,WQ, R4,WP, XM_OFF, 12, 0, 0.300f, 0.000f,0.000f, 0, 0, 0, 0, 0,  0.071f,0.446f,0.525f,0.000f,0.206f,0.943f, 0, VCA_ENV, 0.000f,0.562f,0.000f,0.390f, LFO_SINE, 0.244f,0.000f,0.838f, CHO_I, POLY_6},
+ {"A15 Accordion",       R8,WP, R8,WP, XM_OFF, 0, 14, 0.500f, 0.000f,0.000f, 0, 0, 0, 0, 0,  0.071f,0.498f,0.131f,0.000f,0.029f,0.566f, 0, VCA_ENV, 0.007f,0.072f,1.000f,0.120f, LFO_SINE, 0.244f,0.000f,0.409f,   CHO_I, POLY_6},
+ {"A16 Voice",           R8,WS, R8,WS, XM_OFF, 0, 6, 0.500f, 0.681f,0.000f, 0, 1, 0, 1, 0,  0.067f,0.529f,0.525f,0.000f,0.000f,0.283f, 0, VCA_ENV, 0.034f,0.234f,0.950f,0.258f, LFO_SINE, 0.646f,0.061f,0.522f, CHO_I, POLY_6},
+ {"B1 Violin",           R8,WS, R8,WS, XM_OFF, 0, 8, 0.500f, 0.371f,0.000f, 0, 1, 0, 1, 0,  0.080f,0.446f,0.131f,0.000f,0.118f,0.566f, 0, VCA_ENV, 0.034f,0.234f,0.800f,0.176f, LFO_SINE, 0.606f,0.165f,0.330f,   CHO_I, POLY_6},
+ {"B2 Flute",            R8,WQ, R8,WN, XM_OFF, 0, 0, 0.150f, 0.282f,0.000f, 0, 1, 0, 0, 0,  0.000f,0.408f,0.088f,0.000f,0.088f,0.849f, 0, VCA_ENV, 0.015f,0.185f,0.850f,0.136f, LFO_SINE, 0.533f,0.135f,0.280f, CHO_I, POLY_6},
+ {"B3 Oboe",             R8,WP, R8,WP, XM_OFF, 0, 0, 0.500f, 0.202f,0.000f, 0, 1, 0, 1, 0,  0.094f,0.498f,0.306f,0.000f,0.059f,0.755f, 0, VCA_ENV, 0.008f,0.185f,0.800f,0.120f, LFO_SINE, 0.533f,0.135f,0.913f,   CHO_I, POLY_6},
+ {"B4 Song Whistle",     R4,WQ, R4,WQ, XM_OFF, 0, 0, 0.000f, 0.371f,0.000f, 0, 1, 0, 0, 0,  0.000f,0.408f,0.481f,0.000f,0.059f,0.943f, 0, VCA_ENV, 0.015f,0.146f,0.900f,0.155f, LFO_SINE, 0.533f,0.091f,0.472f, CHO_I, POLY_6},
+ {"B5 Synth Brass I",    R8,WS, R8,WS, XM_OFF, 0, 14, 0.500f, 0.282f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.332f,0.088f,0.000f,0.353f,0.566f, 0, VCA_ENV, 0.015f,0.311f,0.550f,0.294f, LFO_SINE, 0.646f,0.061f,0.428f, CHO_I, POLY_6},
+ {"B6 Synth Brass II",   R16,WS, R8,WS, XM_OFF, 0, 12, 0.500f, 0.282f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.370f,0.175f,0.000f,0.294f,0.566f, 0, VCA_ENV, 0.034f,0.297f,0.600f,0.334f, LFO_SINE, 0.646f,0.061f,0.415f, CHO_I, POLY_6},
+ {"B7 Dist Guitar",      R8,WS, R8,WQ, XM_OFF, 7, 0, 0.500f, 0.282f,0.000f, 0, 0, 0, 0, 0,  0.067f,0.597f,0.219f,0.000f,0.118f,0.566f, 0, VCA_ENV, 0.000f,0.604f,0.500f,0.155f, LFO_SINE, 0.646f,0.061f,0.800f,   CHO_I, POLY_6},
+ {"B8 Juicy Funk",       R8,WS, R8,WS, XM_OFF, 0, 15, 0.500f, 0.282f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.468f,0.481f,0.000f,0.265f,0.660f, 0, VCA_ENV, 0.000f,0.476f,0.250f,0.176f, LFO_SINE, 0.646f,0.061f,0.797f, CHO_I, POLY_6},
+ {"B9 Filter Flow",      R8,WS, R8,WS, XM_OFF, 0, 14, 0.500f, 0.202f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.408f,0.613f,0.751f,0.088f,0.566f, 0, VCA_ENV, 0.142f,0.376f,0.700f,0.432f, LFO_SINE, 0.045f,0.061f,0.660f, CHO_I, POLY_6},
+ {"B10 Fat Fifth",       R16,WS, R16,WS, XM_OFF, 7, 12, 0.500f, 0.282f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.408f,0.219f,0.000f,0.235f,0.566f, 0, VCA_ENV, 0.004f,0.297f,0.500f,0.176f, LFO_SINE, 0.646f,0.061f,0.604f, CHO_I, POLY_6},
+ {"B11 Sync Wah",        R8,WS, R8,WS, XM_SYNC, 5, 0, 0.800f, 0.000f,0.160f, 0, 0, 0, 0, 1,  0.000f,0.529f,0.394f,0.000f,0.235f,0.566f, 0, VCA_ENV, 0.000f,0.208f,0.200f,0.155f, LFO_SINE, 0.646f,0.000f,0.859f, CHO_I, POLY_6},
+ {"B12 Sync Sweep",      R8,WS, R8,WS, XM_SYNC, 0, 0, 0.800f, 0.000f,0.360f, 0, 0, 0, 0, 1,  0.000f,0.559f,0.088f,0.000f,0.059f,0.566f, 0, VCA_ENV, 0.102f,0.376f,0.300f,0.200f, LFO_SINE, 0.646f,0.000f,0.284f, CHO_I, POLY_6},
+ {"B13 Funky Clav",      R8,WP, R4,WP, XM_OFF, 0, 0, 0.500f, 0.000f,0.000f, 0, 0, 0, 0, 0,  0.094f,0.498f,0.481f,0.000f,0.324f,0.943f, 0, VCA_ENV, 0.000f,0.476f,0.050f,0.120f, LFO_SINE, 0.244f,0.000f,1.000f,   CHO_I, POLY_6},
+ {"B14 Pulsar",          R8,WS, R8,WQ, XM_OFF, 0, 6, 0.500f, 0.000f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.446f,0.525f,0.889f,0.059f,0.566f, 0, VCA_ENV, 0.034f,0.234f,0.800f,0.334f, LFO_RANDOM, 0.646f,0.000f,0.553f, CHO_I, POLY_6},
+ {"B15 Planet",          R8,WS, R4,WS, XM_METAL, 3, 0, 0.600f, 0.681f,0.000f, 0, 0, 0, 1, 0,  0.000f,0.483f,0.438f,0.000f,0.088f,0.566f, 0, VCA_ENV, 0.071f,0.376f,0.700f,0.558f, LFO_SINE, 0.176f,0.000f,0.591f, CHO_I, POLY_6},
+ {"B16 Jet",             R8,WS, R8,WN, XM_OFF, 0, 0, 1.000f, 0.000f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.256f,0.744f,0.889f,0.294f,0.000f, 0, VCA_ENV, 0.595f,0.604f,0.400f,0.722f, LFO_SINE, 0.014f,0.000f,1.000f, CHO_I, POLY_6},
  /* ── JX-3P factory programmable bank C/D, decoded from the original factory data
   *    cassette (both tape copies of every patch verified by checksum). Knob
   *    positions are the tape's 0-254 pot readings; Tune+Fine folded into semitones
@@ -1060,46 +1121,46 @@ static const preset_t PRESETS[] = {
  {"D15",            R4,WQ, R8,WQ, XM_OFF, 0, -6, 0.516f, 0.823f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.232f,1.000f,0.000f,0.685f,0.504f, 1, VCA_ENV, 0.000f,0.736f,0.000f,0.803f, LFO_SINE, 0.764f,0.189f,0.488f, CHO_I, POLY_6},
  {"D16",            R8,WP, R4,WN, XM_METAL, 1, 19, 1.000f, 0.000f,0.220f, 0, 1, 0, 1, 0,  0.000f,0.000f,0.000f,0.000f,0.606f,1.000f, 0, VCA_ENV, 1.000f,0.000f,0.996f,1.000f, LFO_SINE, 0.909f,0.000f,0.665f, CHO_I, POLY_6},
  /* ── JX-move originals ── */
- {"Init",           R8, WS, R8, WS, XM_OFF,   0,   0,  .50f, 0,   0,   0, 0, 0, 0, 0,0.000f,0.300f,.10f, .050f,0.569f,0.60f, 0, VCA_ENV, .02f,.30f,.80f,0.37f, LFO_SINE,      0, 0,  0.41f, CHO_I,  POLY_6},
+ {"Init",           R8, WS, R8, WS, XM_OFF,   0,   0,  .50f,0.000f,0.000f,   0, 0, 0, 0, 0,0.000f,0.408f,0.088f,0.336f,0.335f,0.566f, 0, VCA_ENV,0.003f,0.146f,.80f,0.185f, LFO_SINE, 0.000f,0.000f, 0.381f, CHO_I,  POLY_6},
  /* pads & strings */
- {"JX Strings",     R8, WS, R8, WS, XM_OFF,   0,   7,  .50f,0.230f, 0,   0, 1, 0, 1, 0,0.144f,0.300f,.05f,0.000f,0.214f,0.60f, 0, VCA_ENV, .55f,.60f,.85f,0.82f, LFO_SINE,   .45f,.50f,0.37f, CHO_I,  POLY_6},
- {"Silk Pad",       R8, WS, R4, WQ, XM_OFF,   0,   5,  .35f, 0,   0,   0, 0, 0, 0, 0,0.000f,0.244f,.15f,0.071f,0.285f,0.60f, 0, VCA_ENV, .65f,.70f,.80f,0.92f, LFO_SINE,   .30f, 0,  0.40f, CHO_II, POLY_6},
- {"Glass Pad",      R8, WP, R4, WS, XM_OFF,   0,   4,  .50f, 0,   0,   0, 0, 0, 0, 0,0.359f,0.355f,.25f,0.000f,0.142f,0.60f, 0, VCA_ENV, .60f,.60f,.80f,0.92f, LFO_SINE,   .35f, 0,  0.80f, CHO_I,  POLY_6},
- {"Warm Choir",     R8, WQ, R8, WQ, XM_OFF,   0,  -8,  .50f,0.215f, 0,   0, 1, 0, 1, 0,0.215f,0.189f,.20f,0.000f,0.142f,0.60f, 0, VCA_ENV, .70f,.60f,.90f,0.87f, LFO_SINE,   .45f,.60f,0.19f, CHO_II, POLY_6},
- {"Slow Sweep",     R8, WS, R8, WS, XM_OFF,   0,   6,  .50f, 0,   0,   0, 0, 0, 0, 0,0.000f,0.023f,.45f,0.000f,0.641f,0.60f, 0, VCA_ENV, .85f,.90f,.40f,0.97f, LFO_SINE,   .35f, 0,  0.75f, CHO_I,  POLY_6},
- {"Space Drift",    R8, WQ, R4, WS, XM_OFF,   0,   9,  .45f,0.342f, 0,   0, 1, 0, 0, 0,0.431f,0.244f,.30f,0.114f,0.142f,0.60f, 0, VCA_ENV, .90f,.80f,.80f,1.00f, LFO_SINE,   .25f,.40f,0.46f, CHO_II, POLY_6},
+ {"JX Strings",     R8, WS, R8, WS, XM_OFF,   0,   7,  .50f,0.249f,0.000f,   0, 1, 0, 1, 0,0.074f,0.408f,0.044f,0.000f,0.126f,0.566f, 0, VCA_ENV,0.193f,0.297f,.85f,0.588f, LFO_SINE, 0.090f,0.135f,0.262f, CHO_I,  POLY_6},
+ {"Silk Pad",       R8, WS, R4, WQ, XM_OFF,   0,   5,  .35f,0.000f,0.000f,   0, 0, 0, 0, 0,0.000f,0.365f,0.131f,0.400f,0.168f,0.566f, 0, VCA_ENV,0.328f,0.376f,.80f,0.760f, LFO_SINE, 0.031f,0.000f, 0.369f, CHO_II, POLY_6},
+ {"Glass Pad",      R8, WP, R4, WS, XM_OFF,   0,   4,  .50f,0.000f,0.000f,   0, 0, 0, 0, 0,0.105f,0.449f,0.219f,0.000f,0.084f,0.566f, 0, VCA_ENV,0.255f,0.297f,.80f,0.760f, LFO_SINE, 0.045f,0.000f, 0.627f, CHO_I,  POLY_6},
+ {"Warm Choir",     R8, WQ, R8, WQ, XM_OFF,   0,  -8,  .50f,0.225f,0.000f,   0, 1, 0, 1, 0,0.082f,0.324f,0.175f,0.000f,0.084f,0.566f, 0, VCA_ENV,0.410f,0.297f,.90f,0.668f, LFO_SINE, 0.090f,0.202f,0.320f, CHO_II, POLY_6},
+ {"Slow Sweep",     R8, WS, R8, WS, XM_OFF,   0,   6,  .50f,0.000f,0.000f,   0, 0, 0, 0, 0,0.000f,0.198f,0.394f,0.000f,0.377f,0.566f, 0, VCA_ENV,0.695f,0.604f,.40f,0.864f, LFO_SINE, 0.045f,0.000f, 0.640f, CHO_I,  POLY_6},
+ {"Space Drift",    R8, WQ, R4, WS, XM_OFF,   0,   9,  .45f,0.451f,0.000f,   0, 1, 0, 0, 0,0.122f,0.365f,0.263f,0.507f,0.084f,0.566f, 0, VCA_ENV,0.798f,0.476f,.80f,0.933f, LFO_SINE, 0.021f,0.091f,0.609f, CHO_II, POLY_6},
  /* brass */
- {"Poly Brass",     R8, WS, R8, WS, XM_OFF,   0,   6,  .50f, 0,   0,   0, 0, 0, 0, 0,0.000f,0.111f,.10f,0.000f,0.569f,0.80f, 0, VCA_ENV, .50f,.50f,.70f,0.52f, LFO_SINE,   .45f,.50f,0.52f, CHO_I,  POLY_6},
- {"Soft Horns",     R8, WS, R8, WP, XM_OFF,   0,   4,  .40f, 0,   0,   0, 0, 0, 0, 0,0.000f,0.067f,.08f,0.000f,0.498f,0.80f, 0, VCA_ENV, .58f,.60f,.75f,0.57f, LFO_SINE,   .45f,.50f,0.56f, CHO_I,  POLY_6},
- {"Brass Stab",     R8, WS, R8, WS, XM_OFF,   0,   5,  .50f, 0,   0,   0, 0, 0, 0, 0,0.000f,0.034f,.15f,0.000f,0.783f,0.80f, 0, VCA_ENV, .20f,.50f,.35f,0.47f, LFO_SINE,   .45f, 0,  0.99f, CHO_I,  POLY_6},
+ {"Poly Brass",     R8, WS, R8, WS, XM_OFF,   0,   6,  .50f,0.000f,0.000f,   0, 0, 0, 0, 0,0.000f,0.265f,0.088f,0.000f,0.335f,0.755f, 0, VCA_ENV,0.142f,0.234f,.70f,0.272f, LFO_SINE, 0.090f,0.135f,0.385f, CHO_I,  POLY_6},
+ {"Soft Horns",     R8, WS, R8, WP, XM_OFF,   0,   4,  .40f,0.000f,0.000f,   0, 0, 0, 0, 0,0.000f,0.232f,0.070f,0.000f,0.293f,0.755f, 0, VCA_ENV,0.229f,0.297f,.75f,0.309f, LFO_SINE, 0.090f,0.135f,0.463f, CHO_I,  POLY_6},
+ {"Brass Stab",     R8, WS, R8, WS, XM_OFF,   0,   5,  .50f,0.000f,0.000f,   0, 0, 0, 0, 0,0.000f,0.207f,0.131f,0.000f,0.461f,0.755f, 0, VCA_ENV,0.015f,0.234f,.35f,0.239f, LFO_SINE, 0.090f,0.000f, 0.710f, CHO_I,  POLY_6},
  /* keys */
- {"JX Piano",       R8, WP, R4, WQ, XM_OFF,   0,   3,  .45f, 0,   0,   0, 0, 0, 0, 0,0.144f,0.100f,.10f,0.000f,0.712f,1.00f, 0, VCA_ENV, 0,   .78f, 0,0.67f, LFO_SINE,   .35f, 0,  0.38f, CHO_I,  POLY_6},
- {"Poly Clav",      R8, WP, R8, WQ, XM_OFF,   0,   3,  .35f,  0,   0,   0, 0, 0, 0, 0,0.503f,0.211f,.30f,0.000f,0.569f,1.00f, 0, VCA_ENV, 0,   .60f,.10f,0.42f, LFO_SINE,   .35f, 0,  0.88f, CHO_OFF,POLY_6},
- {"Organ",          R8, WQ, R4, WQ, XM_OFF,   0,   0,  .50f,0.215f, 0,   0, 1, 0, 1, 0,0.000f,0.576f, 0,0.000f,0.000f, 0.60f, 0, VCA_GATE,0,   0,   1,0.27f, LFO_SINE,   .55f, 0,  0.16f, CHO_II, POLY_6},
- {"Harpsi",         R4, WS, R8, WP, XM_OFF,   0,   0,  .50f, 0,   0,   0, 0, 0, 0, 0,0.431f,0.266f,.20f,0.000f,0.427f,1.00f, 0, VCA_ENV, 0,   .65f, 0,0.62f, LFO_SINE,   .35f, 0,  0.85f, CHO_I,  POLY_6},
- {"Bell Keys",      R8, WQ, R4, WS, XM_METAL, 7,   0,  .55f, 0,   0,   0, 0, 0, 0, 0,0.144f,0.421f,.10f,0.000f,0.285f,0.80f, 0, VCA_ENV, 0,   .80f, 0,0.82f, LFO_SINE,   .35f, 0,  0.45f, CHO_I,  POLY_6},
+ {"JX Piano",       R8, WP, R4, WQ, XM_OFF,   0,   3,  .45f,0.000f,0.000f,   0, 0, 0, 0, 0,0.074f,0.256f,0.088f,0.000f,0.419f,0.943f, 0, VCA_ENV,0.000f, 0.454f, 0,0.400f, LFO_SINE, 0.045f,0.000f, 0.453f, CHO_I,  POLY_6},
+ {"Poly Clav",      R8, WP, R8, WQ, XM_OFF,   0,   3,  .35f,0.000f,0.000f,   0, 0, 0, 0, 0,0.144f,0.340f,0.263f,0.000f,0.335f,0.943f, 0, VCA_ENV,0.000f, 0.297f,.10f,0.210f, LFO_SINE, 0.045f,0.000f, 0.942f, CHO_OFF,POLY_6},
+ {"Organ",          R8, WQ, R4, WQ, XM_OFF,   0,   0,  .50f,0.225f,0.000f,   0, 1, 0, 1, 0,0.000f,0.616f,0.000f,0.000f,0.000f,0.566f, 0, VCA_GATE,0.000f,0.072f,   1,0.143f, LFO_SINE, 0.176f,0.000f, 0.208f, CHO_II, POLY_6},
+ {"Harpsi",         R4, WS, R8, WP, XM_OFF,   0,   0,  .50f,0.000f,0.000f,   0, 0, 0, 0, 0,0.122f,0.382f,0.175f,0.000f,0.251f,0.943f, 0, VCA_ENV,0.000f, 0.334f, 0,0.352f, LFO_SINE, 0.045f,0.000f, 0.729f, CHO_I,  POLY_6},
+ {"Bell Keys",      R8, WQ, R4, WS, XM_METAL, 7,   0,  .55f,0.000f,0.000f,   0, 0, 0, 0, 0,0.074f,0.499f,0.088f,0.000f,0.168f,0.755f, 0, VCA_ENV,0.000f, 0.476f, 0,0.588f, LFO_SINE, 0.045f,0.000f, 0.337f, CHO_I,  POLY_6},
  /* bass */
- {"Poly Bass",      R16,WS, R16,WQ, XM_OFF,   0,  -4,  .50f, 0,   0,   0, 0, 0, 0, 0,0.000f,0.000f,.25f,0.000f,0.641f,1.00f, 0, VCA_ENV, 0,   .55f,.30f,0.37f, LFO_SINE,   .35f, 0,  0.75f, CHO_OFF,POLY_MONO},
- {"Fat Unison",     R16,WS, R8, WS, XM_OFF,   0,   8,  .50f, 0,   0,   0, 0, 0, 0, 0,0.000f,0.045f,.20f,0.000f,0.569f,1.00f, 0, VCA_ENV, 0,   .60f,.50f,0.42f, LFO_SINE,   .35f, 0,  0.33f, CHO_OFF,POLY_UNISON},
- {"Pluck Bass",     R16,WQ, R16,WP, XM_OFF,   0,   0,  .25f,  0,   0,   0, 0, 0, 0, 0,0.000f,0.000f,.40f,0.000f,0.783f,1.00f, 0, VCA_ENV, 0,   .45f, 0,0.42f, LFO_SINE,   .35f, 0,  0.81f, CHO_OFF,POLY_MONO},
- {"Sub Square",     R16,WQ, R8, WQ, XM_OFF,   0,   0,  .30f, 0,   0,   0, 0, 0, 0, 0,0.000f,0.000f,.05f,0.000f,0.285f,1.00f, 0, VCA_ENV, 0,   .50f,.80f,0.32f, LFO_SINE,   .35f, 0,  0.23f, CHO_OFF,POLY_MONO},
- {"Sync Bass",      R16,WS, R16,WS, XM_SYNC,  5,   0,  .60f, 0,  .40f, 0, 0, 0, 0, 1,0.000f,0.100f,.20f,0.000f,0.427f,1.00f, 0, VCA_ENV, 0,   .50f,.40f,0.37f, LFO_SINE,   .35f, 0,  0.69f, CHO_OFF,POLY_MONO},
+ {"Poly Bass",      R16,WS, R16,WQ, XM_OFF,   0,  -4,  .50f,0.000f,0.000f,   0, 0, 0, 0, 0,0.000f,0.181f,0.219f,0.000f,0.377f,0.943f, 0, VCA_ENV,0.000f, 0.263f,.30f,0.185f, LFO_SINE, 0.045f,0.000f, 0.672f, CHO_OFF,POLY_MONO},
+ {"Fat Unison",     R16,WS, R8, WS, XM_OFF,   0,   8,  .50f,0.000f,0.000f,   0, 0, 0, 0, 0,0.000f,0.215f,0.175f,0.000f,0.335f,0.943f, 0, VCA_ENV,0.000f, 0.297f,.50f,0.210f, LFO_SINE, 0.045f,0.000f, 0.451f, CHO_OFF,POLY_UNISON},
+ {"Pluck Bass",     R16,WQ, R16,WP, XM_OFF,   0,   0,  .25f,0.000f,0.000f,   0, 0, 0, 0, 0,0.000f,0.181f,0.350f,0.000f,0.461f,0.943f, 0, VCA_ENV,0.000f, 0.208f, 0,0.210f, LFO_SINE, 0.045f,0.000f, 1.000f, CHO_OFF,POLY_MONO},
+ {"Sub Square",     R16,WQ, R8, WQ, XM_OFF,   0,   0,  .30f,0.000f,0.000f,   0, 0, 0, 0, 0,0.000f,0.181f,0.044f,0.000f,0.168f,0.943f, 0, VCA_ENV,0.000f, 0.234f,.80f,0.163f, LFO_SINE, 0.045f,0.000f, 0.357f, CHO_OFF,POLY_MONO},
+ {"Sync Bass",      R16,WS, R16,WS, XM_SYNC,  5,   0,  .60f,0.000f,0.160f, 0, 0, 0, 0, 1,0.000f,0.256f,0.175f,0.000f,0.251f,0.943f, 0, VCA_ENV,0.000f, 0.234f,.40f,0.185f, LFO_SINE, 0.045f,0.000f, 0.593f, CHO_OFF,POLY_MONO},
  /* leads */
- {"Sync Lead",      R8, WS, R8, WS, XM_SYNC,  7,   0,  .70f,0.243f,.50f, 0, 1, 0, 1, 1,0.000f,0.421f,.20f,0.000f,0.285f,0.80f, 0, VCA_ENV, .02f,.55f,.70f,0.42f, LFO_SINE,   .50f,.55f,0.49f, CHO_I,  POLY_MONO},
- {"Unison Lead",    R8, WS, R8, WS, XM_OFF,   0,  10,  .50f,0.215f, 0,   0, 1, 0, 1, 0,0.000f,0.311f,.25f,0.000f,0.427f,0.80f, 0, VCA_ENV, .05f,.50f,.80f,0.42f, LFO_SINE,   .50f,.50f,0.31f, CHO_OFF,POLY_UNISON},
- {"Square Lead",    R8, WQ, R4, WQ, XM_OFF,   0,   4,  .30f,0.243f, 0,   0, 1, 0, 1, 0,0.000f,0.255f,.30f,0.000f,0.356f,0.80f, 0, VCA_ENV, .02f,.50f,.80f,0.42f, LFO_SINE,   .50f,.50f,0.38f, CHO_I,  POLY_MONO},
- {"Metal Lead",     R8, WQ, R8, WS, XM_METAL, 3,   0,  .60f,0.215f, 0,   0, 1, 0, 1, 0,0.000f,0.311f,.30f,0.000f,0.427f,0.80f, 0, VCA_ENV, .02f,.55f,.75f,0.42f, LFO_SINE,   .50f,.55f,0.52f, CHO_I,  POLY_MONO},
- {"Whistle",        R4, WQ, R4, WQ, XM_OFF,   0,   0,  0, 0.243f, 0,   0, 1, 0, 0, 0,0.000f,0.288f,.70f,0.000f,0.142f,1.00f, 0, VCA_ENV, .30f,.50f,.90f,0.47f, LFO_SINE,   .50f,.50f,0.33f, CHO_I,  POLY_MONO},
+ {"Sync Lead",      R8, WS, R8, WS, XM_SYNC,  7,   0,  .70f,0.270f,0.250f, 0, 1, 0, 1, 1,0.000f,0.499f,0.175f,0.000f,0.168f,0.755f, 0, VCA_ENV,0.003f,0.263f,.70f,0.210f, LFO_SINE, 0.126f,0.165f,0.404f, CHO_I,  POLY_MONO},
+ {"Unison Lead",    R8, WS, R8, WS, XM_OFF,   0,  10,  .50f,0.225f,0.000f,   0, 1, 0, 1, 0,0.000f,0.416f,0.219f,0.000f,0.251f,0.755f, 0, VCA_ENV,0.004f,0.234f,.80f,0.210f, LFO_SINE, 0.126f,0.135f,0.288f, CHO_OFF,POLY_UNISON},
+ {"Square Lead",    R8, WQ, R4, WQ, XM_OFF,   0,   4,  .30f,0.270f,0.000f,   0, 1, 0, 1, 0,0.000f,0.374f,0.263f,0.000f,0.209f,0.755f, 0, VCA_ENV,0.003f,0.234f,.80f,0.210f, LFO_SINE, 0.126f,0.135f,0.454f, CHO_I,  POLY_MONO},
+ {"Metal Lead",     R8, WQ, R8, WS, XM_METAL, 3,   0,  .60f,0.225f,0.000f,   0, 1, 0, 1, 0,0.000f,0.416f,0.263f,0.000f,0.251f,0.755f, 0, VCA_ENV,0.003f,0.263f,.75f,0.210f, LFO_SINE, 0.126f,0.165f,0.477f, CHO_I,  POLY_MONO},
+ {"Whistle",        R4, WQ, R4, WQ, XM_OFF,   0,   0,  0, 0.270f,0.000f,   0, 1, 0, 0, 0,0.000f,0.399f,0.613f,0.000f,0.084f,0.943f, 0, VCA_ENV,0.034f,0.234f,.90f,0.239f, LFO_SINE, 0.126f,0.135f,0.507f, CHO_I,  POLY_MONO},
  /* sync / metal */
- {"Metal Bells",    R8, WQ, R4, WS, XM_METAL, 0,  13,  .60f, 0,   0,   0, 0, 0, 0, 0,0.215f,0.477f,.10f,0.000f,0.142f,0.80f, 0, VCA_ENV, 0,   .85f, 0,0.92f, LFO_SINE,   .35f, 0,  0.41f, CHO_II, POLY_6},
- {"Clang",          R16,WP, R8, WS, XM_METAL, 6,   0,  .60f, 0,   0,   0, 0, 0, 0, 0,0.000f,0.366f,.35f,0.000f,0.427f,0.80f, 0, VCA_ENV, 0,   .70f,.20f,0.72f, LFO_SINE,   .35f, 0,  0.92f, CHO_I,  POLY_6},
- {"Sync Rise",      R8, WS, R8, WS, XM_SYNC,  0,   0,  .70f, 0,  .50f, 0, 0, 0, 0, 1,0.000f,0.300f,.20f,0.000f,0.285f,0.60f, 0, VCA_ENV, .40f,.90f,.30f,0.72f, LFO_SINE,   .35f, 0,  0.71f, CHO_I,  POLY_6},
- {"Laser",          R8, WS, R8, WS, XM_SYNC,  0,   0,  .80f, 0,  .70f, 0, 0, 0, 0, 1,0.000f,0.576f,.20f,0.000f,0.142f,0.60f, 0, VCA_ENV, 0,   .45f, 0,0.42f, LFO_SINE,   .35f, 0,  0.93f, CHO_I,  POLY_MONO},
+ {"Metal Bells",    R8, WQ, R4, WS, XM_METAL, 0,  13,  .60f,0.000f,0.000f,   0, 0, 0, 0, 0,0.082f,0.542f,0.088f,0.000f,0.084f,0.755f, 0, VCA_ENV,0.000f, 0.536f, 0,0.760f, LFO_SINE, 0.045f,0.000f, 0.308f, CHO_II, POLY_6},
+ {"Clang",          R16,WP, R8, WS, XM_METAL, 6,   0,  .60f,0.000f,0.000f,   0, 0, 0, 0, 0,0.000f,0.458f,0.306f,0.000f,0.251f,0.755f, 0, VCA_ENV,0.000f, 0.376f,.20f,0.455f, LFO_SINE, 0.045f,0.000f, 0.584f, CHO_I,  POLY_6},
+ {"Sync Rise",      R8, WS, R8, WS, XM_SYNC,  0,   0,  .70f,0.000f,0.250f, 0, 0, 0, 0, 1,0.000f,0.408f,0.175f,0.000f,0.168f,0.566f, 0, VCA_ENV,0.071f,0.604f,.30f,0.455f, LFO_SINE, 0.045f,0.000f, 0.365f, CHO_I,  POLY_6},
+ {"Laser",          R8, WS, R8, WS, XM_SYNC,  0,   0,  .80f,0.000f,0.490f, 0, 0, 0, 0, 1,0.000f,0.616f,0.175f,0.000f,0.084f,0.566f, 0, VCA_ENV,0.000f, 0.208f, 0,0.210f, LFO_SINE, 0.045f,0.000f, 0.833f, CHO_I,  POLY_MONO},
  /* fx */
- {"Noise Wind",     R8, WS, R8, WN, XM_OFF,   0,   0,  1.0f, 0,   0,   0, 0, 0, 0, 0,0.000f,0.400f,.60f,0.427f,0.000f, 0.00f, 0, VCA_ENV, .80f,.80f,.80f,0.92f, LFO_SINE,   .20f, 0,  0.85f, CHO_II, POLY_6},
- {"Random Bleeps",  R4, WQ, R4, WQ, XM_OFF,   0,   0,  0, 0.711f, 0,   0, 1, 0, 0, 0,0.000f,0.311f,.30f,0.000f,0.285f,0.80f, 0, VCA_ENV, 0,   .30f,.60f,0.32f, LFO_RANDOM,.55f, 0,  0.36f, CHO_I,  POLY_6},
- {"Wobble",         R8, WS, R8, WS, XM_OFF,   0,   5,  .50f, 0,   0,   0, 0, 0, 0, 0,0.000f,0.034f,.50f,0.427f,0.000f, 0.80f, 0, VCA_ENV, 0,   .50f,.90f,0.42f, LFO_SINE,   .50f, 0,  0.46f, CHO_OFF,POLY_MONO},
- {"Siren",          R8, WS, R8, WQ, XM_OFF,   0,   0,  .50f,0.671f, 0,   0, 1, 0, 1, 0,0.000f,0.366f,.30f,0.000f,0.142f,0.80f, 0, VCA_ENV, .05f,.50f,.90f,0.52f, LFO_SINE,   .30f, 0,  0.51f, CHO_I,  POLY_MONO},
+ {"Noise Wind",     R8, WS, R8, WN, XM_OFF,   0,   0,  1.0f,0.000f,0.000f,   0, 0, 0, 0, 0,0.000f,0.483f,0.525f,0.982f,0.000f,0.000f, 0, VCA_ENV,0.595f,0.476f,.80f,0.760f, LFO_SINE, 0.014f,0.000f, 1.000f, CHO_II, POLY_6},
+ {"Random Bleeps",  R4, WQ, R4, WQ, XM_OFF,   0,   0,  0, 1.000f,0.000f,   0, 1, 0, 0, 0,0.000f,0.416f,0.263f,0.000f,0.168f,0.755f, 0, VCA_ENV,0.000f, 0.146f,.60f,0.163f, LFO_RANDOM,0.176f,0.000f, 0.517f, CHO_I,  POLY_6},
+ {"Wobble",         R8, WS, R8, WS, XM_OFF,   0,   5,  .50f,0.000f,0.000f,   0, 0, 0, 0, 0,0.000f,0.207f,0.438f,0.982f,0.000f,0.755f, 0, VCA_ENV,0.000f, 0.234f,.90f,0.210f, LFO_SINE, 0.126f,0.000f, 0.449f, CHO_OFF,POLY_MONO},
+ {"Siren",          R8, WS, R8, WQ, XM_OFF,   0,   0,  .50f,1.000f,0.000f,   0, 1, 0, 1, 0,0.000f,0.458f,0.263f,0.000f,0.084f,0.755f, 0, VCA_ENV,0.004f,0.234f,.90f,0.272f, LFO_SINE, 0.031f,0.000f, 0.435f, CHO_I,  POLY_MONO},
 };
 #define PRESET_COUNT ((int)(sizeof(PRESETS) / sizeof(PRESETS[0])))
 
@@ -1166,7 +1227,7 @@ static const char *CHAIN_PARAMS =
  "{\"key\":\"key_follow\",\"name\":\"Pitch Follow\",\"short_name\":\"PFOL\",\"type\":\"float\",\"min\":0,\"max\":10,\"step\":0.1,\"display_format\":\"%.1f\"},"
  "{\"key\":\"env_pol\",\"name\":\"ENV Polarity\",\"short_name\":\"POL\",\"type\":\"enum\",\"options\":[\"Pos\",\"Neg\"]},"
  "{\"key\":\"vca_mode\",\"name\":\"VCA Mode\",\"short_name\":\"MODE\",\"type\":\"enum\",\"options\":[\"ENV\",\"Gate\"]},"
- "{\"key\":\"lfo_wave\",\"name\":\"LFO Waveform\",\"short_name\":\"WAVE\",\"type\":\"enum\",\"options\":[\"Sine\",\"Square\",\"Random\"]},"
+ "{\"key\":\"lfo_wave\",\"name\":\"LFO Waveform\",\"short_name\":\"WAVE\",\"type\":\"enum\",\"options\":[\"Sine\",\"Square\",\"Random\",\"Fast Rnd\"]},"
  "{\"key\":\"lfo_delay\",\"name\":\"LFO Delay Time\",\"short_name\":\"DELAY\",\"type\":\"float\",\"min\":0,\"max\":10,\"step\":0.1,\"display_format\":\"%.1f\"},"
  "{\"key\":\"vca_level\",\"name\":\"VCA Level\",\"short_name\":\"LEVEL\",\"type\":\"float\",\"min\":0,\"max\":10,\"step\":0.1,\"display_format\":\"%.1f\"},"
  "{\"key\":\"preset\",\"name\":\"Patch\",\"short_name\":\"PATCH\",\"type\":\"enum\",\"options\":[\"01 A1 String I\",\"02 A2 String II\",\"03 A3 Organ I\",\"04 A4 Organ II\",\"05 A5 Organ III\",\"06 A6 Brass I\",\"07 A7 Brass II\",\"08 A8 Electric Piano I\",\"09 A9 Electric Piano II\",\"10 A10 Clav\",\"11 A11 Harpsichord\",\"12 A12 Vibraphone\",\"13 A13 Chime\",\"14 A14 Celesta\",\"15 A15 Accordion\",\"16 A16 Voice\",\"17 B1 Violin\",\"18 B2 Flute\",\"19 B3 Oboe\",\"20 B4 Song Whistle\",\"21 B5 Synth Brass I\",\"22 B6 Synth Brass II\",\"23 B7 Dist Guitar\",\"24 B8 Juicy Funk\",\"25 B9 Filter Flow\",\"26 B10 Fat Fifth\",\"27 B11 Sync Wah\",\"28 B12 Sync Sweep\",\"29 B13 Funky Clav\",\"30 B14 Pulsar\",\"31 B15 Planet\",\"32 B16 Jet\",\"33 C1\",\"34 C2\",\"35 C3\",\"36 C4\",\"37 C5\",\"38 C6\",\"39 C7\",\"40 C8\",\"41 C9\",\"42 C10\",\"43 C11\",\"44 C12\",\"45 C13\",\"46 C14\",\"47 C15\",\"48 C16\",\"49 D1\",\"50 D2\",\"51 D3\",\"52 D4\",\"53 D5\",\"54 D6\",\"55 D7\",\"56 D8\",\"57 D9\",\"58 D10\",\"59 D11\",\"60 D12\",\"61 D13\",\"62 D14\",\"63 D15\",\"64 D16\",\"65 Init\",\"66 JX Strings\",\"67 Silk Pad\",\"68 Glass Pad\",\"69 Warm Choir\",\"70 Slow Sweep\",\"71 Space Drift\",\"72 Poly Brass\",\"73 Soft Horns\",\"74 Brass Stab\",\"75 JX Piano\",\"76 Poly Clav\",\"77 Organ\",\"78 Harpsi\",\"79 Bell Keys\",\"80 Poly Bass\",\"81 Fat Unison\",\"82 Pluck Bass\",\"83 Sub Square\",\"84 Sync Bass\",\"85 Sync Lead\",\"86 Unison Lead\",\"87 Square Lead\",\"88 Metal Lead\",\"89 Whistle\",\"90 Metal Bells\",\"91 Clang\",\"92 Sync Rise\",\"93 Laser\",\"94 Noise Wind\",\"95 Random Bleeps\",\"96 Wobble\",\"97 Siren\"]},"
@@ -1235,6 +1296,27 @@ static int st_get(const char *j, const char *k, char *out, int n) {
     out[i] = 0; return 1;
 }
 
+/* Knob laws were re-measured on real JX-3Ps ("law" 2). A knob value written under the
+ * old laws is moved to the position that gives the same sound today. (0..1 in and out;
+ * Cutoff: same Hz, times: same seconds, depths: same swing.) */
+static float relaw(const char *key, float x) {
+    if (strcmp(key,"cutoff")==0)     return clampf((2.152f + 9.0f * x) / 11.9f, 0, 1);
+    if (strcmp(key,"env_mod")==0)    return x * (7.0f / 11.9f);
+    if (strcmp(key,"lfo_mod")==0)    return clampf(sqrtf(x * (7.0f / 3.1f)), 0, 1);
+    if (strcmp(key,"key_follow")==0) return x / 1.06f;
+    if (strcmp(key,"resonance")==0)  return x * (4.2f / 4.8f);
+    if (strcmp(key,"lfo_pitch")==0)  return clampf(sqrtf(x * x * x * (12.0f / 2.36f)), 0, 1);
+    if (strcmp(key,"env_pitch")==0)  return x * x;
+    if (strcmp(key,"lfo_rate")==0)   return x <= 0.0f ? 0.0f : clampf((0.05f * powf(600.0f, x) - 0.05f) / 9.3f, 0, 1);
+    if (strcmp(key,"lfo_delay")==0)  return x <= 0.0f ? 0.0f : clampf(sqrtf(0.001f * powf(3000.0f, x) / 3.0f), 0, 1);
+    if (strcmp(key,"attack")==0)     return x <= 0.0f ? 0.0f : clampf(logf(0.001f * powf(4000.0f, x) / 0.0885f + 1.0f) / 3.8f, 0, 1);
+    if (strcmp(key,"decay")==0)      return clampf(powf(0.001f * powf(4000.0f, x) / 10.2f, 1.0f / 3.5f), 0, 1);
+    if (strcmp(key,"release")==0)    return clampf(powf(0.001f * powf(8000.0f, x) / 10.2f, 1.0f / 3.5f), 0, 1);
+    if (strcmp(key,"hpf")==0)        return x <= 0.0f ? 0.0f : clampf((20.0f * powf(40.0f, x) + 66.0f) / 1344.0f, 0, 1);
+    return x;
+}
+static float panel_value(synth_t *s, const char *key);
+
 /* ── set_param ──────────────────────────────────────────────────────────── */
 
 static void set_param(void *instance, const char *key, const char *val) {
@@ -1245,19 +1327,21 @@ static void set_param(void *instance, const char *key, const char *val) {
     if (strcmp(key, "rnd_patch") == 0) { do_rnd_patch(s); return; }
     if (strcmp(key, "init") == 0)      { set_defaults(s); return; }
 
-    /* state restore. States saved before the panel scale have no "panel" tag and
-     * hold 0..1 values: lift those to 0..10 so old sets sound the same. */
+    /* state restore. No "panel" tag: 0..1 values, lifted to 0..10. No "law" tag:
+     * knobs from before the laws were measured, converted by relaw() unless they
+     * still sit where the (Roland) patch put them. */
     if (strcmp(key, "state") == 0) {
         char v[64], v2[64];
-        int legacy = !st_get(val, "panel", v, sizeof v);
+        const float scale = st_get(val, "panel", v, sizeof v) ? 1.0f / PANEL_SCALE : 1.0f;
+        const int old_law = !st_get(val, "law", v, sizeof v);
         for (int i = 0; i < NUM_STATE_KEYS; i++) {
-            if (!st_get(val, STATE_KEYS[i], v, sizeof v)) continue;
-            if (legacy && is_panel_key(STATE_KEYS[i])) {
-                snprintf(v2, sizeof v2, "%.6f", atof(v) * PANEL_SCALE);
-                set_param(s, STATE_KEYS[i], v2);
-            } else {
-                set_param(s, STATE_KEYS[i], v);
-            }
+            const char *k = STATE_KEYS[i];
+            if (!st_get(val, k, v, sizeof v)) continue;
+            if (!is_panel_key(k)) { set_param(s, k, v); continue; }
+            float x = atof(v) * scale;
+            if (old_law && fabsf(x - panel_value(s, k)) > 0.0015f) x = relaw(k, x);
+            snprintf(v2, sizeof v2, "%.6f", x * PANEL_SCALE);
+            set_param(s, k, v2);
         }
         return;
     }
@@ -1279,7 +1363,7 @@ static void set_param(void *instance, const char *key, const char *val) {
     else if (strcmp(key,"octave")==0)   s->octave = parse_enum(val, OCT_NAMES, 5);
     else if (strcmp(key,"env_pol")==0)  s->env_pol = parse_enum(val, POL_NAMES, 2);
     else if (strcmp(key,"vca_mode")==0) s->vca_mode = parse_enum(val, VCA_NAMES, 2);
-    else if (strcmp(key,"lfo_wave")==0) s->lfo_wave = parse_enum(val, LFOW_NAMES, 3);
+    else if (strcmp(key,"lfo_wave")==0) s->lfo_wave = parse_enum(val, LFOW_NAMES, 4);
     else if (strcmp(key,"chorus")==0)   s->chorus = parse_enum(val, CHO_NAMES, 3);
     else if (strcmp(key,"poly")==0)     set_poly(s, parse_enum(val, POLY_NAMES, 3));
     /* floats/ints */
@@ -1317,6 +1401,12 @@ static int serve_str(char *buf, int buf_len, const char *str) {
     return n;
 }
 
+static int get_param(void *instance, const char *key, char *buf, int buf_len);
+static float panel_value(synth_t *s, const char *key) {
+    char b[32];
+    return get_param(s, key, b, sizeof b) > 0 ? (float)atof(b) / PANEL_SCALE : 0.0f;
+}
+
 /* Root knob popup (legacy knob_N_name / knob_N_value path), same order as
  * root.knobs in UI_HIERARCHY. */
 static const char *ROOT_KNOB_NAMES[8] = {"Cutoff Freq","Resonance","ENV Mod","Source Mix",
@@ -1342,7 +1432,7 @@ static int get_param(void *instance, const char *key, char *buf, int buf_len) {
 
     /* state save */
     if (strcmp(key, "state") == 0) {
-        int n = snprintf(buf, buf_len, "{\"panel\":\"10\"");   /* format tag: 0..10 panel scale */
+        int n = snprintf(buf, buf_len, "{\"panel\":\"10\",\"law\":\"2\"");   /* 0..10 scale, measured knob laws */
         for (int i = 0; i < NUM_STATE_KEYS; i++) {
             char v[64];
             int vl = get_param(s, STATE_KEYS[i], v, sizeof v);

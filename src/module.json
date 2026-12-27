@@ -487,7 +487,8 @@
         "options": [
           "Sine",
           "Square",
-          "Random"
+          "Random",
+          "Fast Rnd"
         ]
       },
       {

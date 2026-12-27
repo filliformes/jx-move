@@ -6,7 +6,8 @@ module.json `name`/`abbrev`); the module id and install folder stay `jx-move` so
 `plugin_api_v2_t`, language C. Author/brand: **Filliformes** (never the real name in
 `module.json` author, LICENSE, or source headers).
 
-Full reverse-engineering notes and the agreed page/knob map: **`design-spec.md`**.
+Circuit facts, measured laws and what is still unsure: **`docs/jx3p-circuit.md`** (trust it over
+`design-spec.md`, which is the original plan). Prove changes with `tests/run.sh`.
 
 ## Voice architecture (traced to the service-notes schematics — keep it that way)
 - **6-voice polyphonic** (+ Unison / Mono with last-note memory), 2 DCOs per voice.
@@ -17,20 +18,22 @@ Full reverse-engineering notes and the agreed page/knob map: **`design-spec.md`*
   through a 10 ms one-pole (`s->sm`, `SM_COEF`). Pitch + cutoff are re-applied every `KNOB_TICK`
   (32 samples) from the smoothed knobs + the held CPU-loop sources, so knob turns glide while
   env/LFO keep the 10 ms JX stepping. Render reads `s->sm.*`, never the raw knob, for these.
-- **One ADSR per voice** (linear attack, exponential decay/release, both τ = T/3), fanned to
-  VCA + VCF (depth+polarity) + DCO pitch (depth+polarity). One shared LFO (sine/square/random — the JX LFO is a sine)
-  with per-voice delay fade. LFO Depth is cubic (`x^3 * 12 st`). Mod wheel = the JX **LFO
-  Trigger**: on a DCO whose Freq Mod LFO switch is off, vibrato = LFO Depth × wheel. No velocity (the JX-3P keyboard has none). HOLD = CC64.
-- **VCF** = IR3109: TPT 4-pole with zero-delay feedback, tanh in the resonance feedback
-  (TR103/104 differential pair), no passband makeup (bass thins with resonance, like the HW).
-- **VCA** CV through two 2.2 ms RC poles (R103/C102, R104/C103) — also de-clicks Gate mode.
-- **HPF**: one first-order HPF on the summed voices (after the mixer, before the chorus).
-- **Chorus**: shared 4th-order Butterworth pre-filter (~10 kHz) -> two MN3009 BBDs swept by one
-  triangle and its inverse (0.41 Hz from the IC2 sweep values, confirmed on Roland audio; delay 1.66–5.35 ms,
-  channel 2 clocked 15% slower = VCO trim mismatch), a 7.2 kHz R102/C104 pole, each with its own
-  Butterworth post-filter; mixer IC8: L = dry + 1.2·BBD1, R = dry + 1.2·BBD2 (47k vs 39k). No compander (none on the board).
+- **One ADSR per voice** (linear attack, exponential decay/release: `attack_s`, `decay_tau`), fanned to
+  VCA + VCF (depth+polarity) + DCO pitch (depth+polarity). One shared LFO (sine/square/random/fast
+  random), rate **linear** in the knob, depths square-law, per-voice delay fade. Mod wheel = the JX
+  **LFO Trigger**: on a DCO whose Freq Mod LFO switch is off, vibrato = LFO Depth × wheel. No
+  velocity (the JX-3P keyboard has none). HOLD = CC64.
+- **VCF** = IR3109: TPT 4-pole, zero-delay feedback, saturating transistor pair in the feedback
+  (`FB_SAT`, `RESO_K`), no passband makeup. CV = one DAC word clamped to 12 octaves, C104 1.4 ms.
+- **VCA** = one transistor as a variable resistor: `vca_curve` (even harmonics), then the op-amp's
+  headroom (`vca_drive`). CV through two 2.2 ms RC poles — also de-clicks Gate mode.
+- **HPF**: one OTA one-pole on the summed voices, cutoff **linear** in the knob (0–1.28 kHz).
+- **Source Mix** through two transistor resistors (plateau in the middle), not a lerp.
+- **Chorus**: ~10 kHz 4-pole filter + 7.2 kHz pole → two MN3009 (firm clip on loud chords), delays
+  **linear in the triangle**: 3.33±1.87 / 3.10±1.80 ms in opposition, 0.48 Hz, wet 1.4× dry
+  (measured on two machines). No compander. Mode II is an extra, not hardware.
 - **Drift**: DCO-1 and DCO-2 have separate master oscillators (mTR10/mTR11) that wander
-  independently (≤ ±6 cents at Drift 1); per-voice VCF/VCA component tolerances.
+  independently (≤ ±6 cents at Drift 1); per-voice VCF/VCA tolerances and low-note saw amplitude (DAC offset).
 
 ## Repo structure
 - `src/dsp/jx-move.c` — all DSP (voice engine, MIDI, params, pages, chorus).
@@ -51,7 +54,7 @@ names (`name`) + terse panel labels (`short_name`, ≤5 chars) per param; contin
 exchanged **0–10** at the API boundary (`PANEL_SCALE`, `is_panel_key`; `min 0 max 10 step 0.1
 display_format "%.1f"`) while the engine stays 0–1. State carries `"panel":"10"`; untagged
 (legacy) states are lifted ×10 on load. Switch positions in panel words (ENV/Gate, Pos/Neg,
-Sine/Square/Random, Poly/Unison/Mono); `legacy_alias()` still accepts the old names. Patches
+Sine/Square/Random/Fast Rnd, Poly/Unison/Mono); `legacy_alias()` still accepts the old names. Patches
 show numbered ("01 A1 String I", "33 C1", "65 Init"); `parse_preset` accepts numbered or bare names. Test harnesses drive
 the engine in 0–1 with `-DPANEL_SCALE=1.0f`; `ui.c`/`face.c` test the real 0–10 wire.
 The C CHAIN_PARAMS / UI_HIERARCHY / module.json are generated together (scratchpad `panel.py`
@@ -68,29 +71,23 @@ When changing a page's knobs, update BOTH the C `get_param("ui_hierarchy")` stri
 
 ## DSP model notes
 - DCO = 8253 counter `c` + integrator `r` (`dco_t`). Saw/Pulse read the integrator
-  (`v = -1 + 2*min(r/w,1)`, w=1 saw, w=f*JX_PULSE_T pulse); Square reads the counter.
+  (`v = -1 + 2*clamp((r-h)/w,0,1)`, w=1 saw, w=f*JX_PULSE_T pulse, h=f*JX_HOLD_T reset dwell); Square reads the counter.
   SYNC resets both from DCO-1's falling edge; METAL resets only the integrator (from both
   DCOs' falling edges) and forces DCO-2 through the integrator.
 - Band-limiting: 4-point B-spline BLEP/BLAMP at exact event times, 2-sample latency.
   Bare-oscillator aliasing ≈ −41..−44 dB at C7 (analysis floor −47 dB).
-- **Laws calibrated on the factory bank** (the tape's knob readings are ground truth):
-  VCF CV in octaves = `cutoff*CUT_OCT(9) + key_follow*(note-KCV_REF(36))/12 + env*ENV_OCT(7)
-  + lfo*LFO_OCT(7)` above `CUT_F0` 60 Hz (key CV is 0 at the bottom key, C2). HPF 20 Hz →
-  `HPF_FMAX` 800 Hz. Pitch Follow 10 = 1:1.
+- **Knob laws are measured** on filmed machines (constants tagged [M] / [S] at the top of the C file).
+  `relaw()` converts saved sets from before them (state tag `"law":"2"`); never change a law without
+  bumping that tag, converting the 65 non-Roland presets, and leaving C1–D16 alone.
 - Gain staging: VCA = `vca_drive(filt * vca2 * vca_level / 0.6)` — linear to 1.0, soft ceiling
   1.25 (owner's manual Note 5: Level too high distorts) — then `OUT_GAIN` 0.70 × mode gain
-  (Mono 1.6, Unison 0.85), chorus 0.6 dry / 0.6 wet, `softlim()` (transparent < 0.80). Factory
+  (Mono 1.6, Unison 0.85), chorus 0.55 dry / 0.77 wet, `softlim()` (transparent < 0.80). Factory
   patches use their own tape VCA Level; the originals' `lvl` are normalised to the factory median
   short-term loudness (≈0.18). Never go back to a blanket output tanh (it overloaded the
   user's interface).
 - Voices start from silence at a random DCO phase (free-running counters); otherwise chords and
   Unison sum coherently. Allocation: same note -> free -> quietest released -> oldest.
-- Offline harnesses (session scratchpad): `ptest.c` presets, `spec.c` aliasing/CPU, `idle.c` hiss,
-  `gain.c` (build with -DJX_LINEAR_OUT) true peaks + voice/held-note checks, `width.c` chorus width,
-  `behave.c` (-DNEW) VCF tuning/key tracking, mono memory, HOLD, Gate click, drift;
-  `loud.c` + `norm.py` short-term-loudness preset normalisation; `calib.c` factory-bank
-  level/brightness probe; `trig.c` wheel = LFO Trigger + sine check. Tape decode: `tape_final.py`,
-  `tape_report.py`, `factory_import.py`, `laws.py` (converts the originals when laws change).
+- Probes: `tests/probe.c` via `tests/run.sh` (checks, `loud`, `wav`).
 
 ## Faithful-DSP stages (all done; history kept for context)
 1. **Oscillators** — add the JX constant-current rectangular→saw amplitude law + fixed
