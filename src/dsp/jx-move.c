@@ -742,6 +742,7 @@ static void render_block(void *instance, int16_t *out_lr, int frames) {
         if (s->idle_n > IDLE_SAMPLES) { memset(out_lr, 0, sizeof(int16_t) * 2 * frames); return; }
         s->idle_n += frames;
     } else {
+        if (s->idle_n > IDLE_SAMPLES) s->sm_ready = 0;   /* asleep, the smoothers stood still: start at the knobs */
         s->idle_n = 0;
     }
 
