@@ -27,8 +27,10 @@ built for the [Schwung](https://github.com/charlesvestal/schwung) framework.
 - **Drift** modelled on the two master oscillators (DCO-1 vs DCO-2 beat slowly) plus per-voice
   filter/VCA tolerances.
 - **Preset banks A1–B16** (01–32) — the 32 ROM presets named on the JX-3P's front panel
-  (String I … Jet). Rebuilt by ear-reference on this engine in Roland's own C/D programming
-  style; no dump of the ROM banks is public yet, so these are reconstructions.
+  (String I … Jet). No dump of the ROM is public, so these are reconstructions: each one was matched,
+  note for note, to a recording of that patch. Bank A, Synth Brass II, Fat Fifth and Sync Sweep come
+  from real JX-3Ps, the rest of bank B from Roland's own JX-03 re-issue.
+- **Even levels**: all 97 patches are trimmed to the same measured loudness, without changing their knobs.
 - **The JX-3P factory bank** — patches 33–64 are the original programmable bank C1–D16,
   decoded from Roland's factory data cassette (every record checksum-verified, both tape copies
   agreeing). Knob positions are the tape's own pot readings; the knob laws were measured on

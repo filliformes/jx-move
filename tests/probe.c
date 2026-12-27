@@ -19,6 +19,9 @@ static synth_t *mk(void) {                       /* plain voice: DCO-1 saw, ever
 static void non(synth_t *s, int n) { uint8_t m[3] = {0x90, n, 100}; A->on_midi(s, m, 3, 0); }
 static void nof(synth_t *s, int n) { uint8_t m[3] = {0x80, n, 0};   A->on_midi(s, m, 3, 0); }
 static double buf[2][SR * 4];
+static void reseed(synth_t *s, int r) {          /* the engine seeds from its heap address: fix it, so a measurement repeats */
+    s->grng = (r + 1) * 2654435761u; for (int i = 0; i < N_VOICES; i++) { voice_t *v = &s->v[i]; v->rng = (r * 8 + i + 1) * 0x9e3779b9u; v->tol_vcf = xf(&v->rng); v->tol_vca = xf(&v->rng); v->tol_saw = xf(&v->rng); }
+}
 static void run(synth_t *s, int n, int keep) {
     int16_t b[256]; for (int i = 0; i < n; i += 128) { A->render_block(s, b, 128);
         if (keep) for (int j = 0; j < 128 && i + j < n; j++) { buf[0][i+j] = b[2*j] / 32768.0; buf[1][i+j] = b[2*j+1] / 32768.0; } }
@@ -80,7 +83,10 @@ static void envs(void) {
     check("LFO Depth 8, semitones peak to peak", 12*log2(hi/lo), 3.03, .15); A->destroy_instance(s);
 }
 static void robust(void) {
-    puts("-- robustness"); int bad = 0; double worst = 0; char st[4096], st2[4096];
+    puts("-- robustness"); { int k = 0; for (int p = 0; p < PRESET_COUNT; p++) { const preset_t *q = &PRESETS[p]; const float x[] = {q->mix,q->lfoP,q->envP,q->hpf,q->cut,q->res,q->lfoM,q->envM,q->kf,q->a,q->d,q->su,q->re,q->lrate,q->ldel,q->lvl};
+        int z = q->r1 < 0 || q->r1 > 2 || q->r2 < 0 || q->r2 > 2 || q->w1 < 0 || q->w1 > 2 || q->w2 < 0 || q->w2 > 3 || q->xm < 0 || q->xm > 2 || fabsf(q->tune2) > 12 || fabsf(q->fine2) > 50; for (unsigned i = 0; i < sizeof x / sizeof *x; i++) z |= x[i] < 0 || x[i] > 1;
+        if (z) { printf("       %s\n", q->name); k++; } } check("presets the JX panel cannot set", k, 0, 0); if (k) exit(1); }
+    int bad = 0; double worst = 0; char st[4096], st2[4096];
     for (int p = 0; p < PRESET_COUNT; p++) { synth_t *s = A->create_instance(0,0); A->set_param(s,"preset",PRESETS[p].name); int n[6] = {36,48,55,60,64,96}; for (int i = 0; i < 6; i++) non(s,n[i]); 
         for (int r = 0; r < 2; r++) { run(s,SR/2,1); for (int i = 0; i < SR/2; i++) { double a = fabs(buf[0][i]); if (a > worst) worst = a; } for (int i = 0; i < 6; i++) nof(s,n[i]); }
         for (int i = 0; i < 6; i++) for (int j = 0; j < 4; j++) if (!isfinite(*(volatile float*)&s->v[i].s[j]) || fabsf(s->v[i].s[j]) > 20) bad++;
@@ -115,7 +121,7 @@ int main(int c, char **v) {
         const int play[5][4] = {{36,0},{48,0},{60,0},{55,60,64,0},{67,72,76,0}};
         for (int p = atoi(v[2]); p < atoi(v[3]) && p < PRESET_COUNT; p++) { printf("%d|%s|%.2f", p, PRESETS[p].name, PRESETS[p].trim);
             for (int q = 0; q < 5; q++) { double st = 0, pk = 0; for (int r = 0; r < 10; r++) {
-                synth_t *s = A->create_instance(0,0); s->grng = (r + 1) * 2654435761u; /* else the seed is the heap address: the same for every run */ A->set_param(s,"preset",PRESETS[p].name); run(s, 128*(40 + 37*r), 0); int m = 0; while (play[q][m]) m++;
+                synth_t *s = A->create_instance(0,0); reseed(s, r); A->set_param(s,"preset",PRESETS[p].name); run(s, 128*(40 + 37*r), 0); int m = 0; while (play[q][m]) m++;
                 if (PRESETS[p].poly != POLY_6) m = 1; for (int i = 0; i < m; i++) non(s, play[q][i]); int n = PRESETS[p].a > .6f ? SR*4 : SR*2; run(s, n, 1); st += kloud(n); double x = peak(n); if (x > pk) pk = x; A->destroy_instance(s); }
                 printf("|%.2f|%.3f", 10*log10(st/10 + 1e-12) - .691, pk); } printf("\n"); }
         return 0;

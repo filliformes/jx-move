@@ -32,6 +32,21 @@ Recordings (kept out of the repo): **V1** Jorb, "The Best Vintage Roland" (2:50 
 
 **Independent check:** the 32 factory patches, played untouched, spread over 18.6 dB of loudness with the old guessed laws and 11.4 dB with these.
 
+## Preset banks A and B
+No dump of the ROM banks is public. Each patch was matched to a recording: same notes rendered by this engine, knobs searched by CMA-ES, distance = mean dB error over log bands and time, power-averaged so DCO beating does not count, level free. Attack was read off the waveform, not searched.
+
+| Patches | Recording |
+|---|---|
+| A1, A2, A8, A9, A10, B6, B10, B12 | real JX-3P, direct (Jorb) [M] |
+| A3 to A7, A11 to A16 | real JX-3P, Roland's own A-section demo video, direct mono [M] |
+| B1 to B5, B7, B8, B9, B11, B13 to B16 | Roland JX-03, the maker's digital re-issue of the same bank [M on the JX-03, U for the JX-3P] |
+
+Mean distance over the 32: 7.7 dB before, about 3.6 after. Weakest: A2, A10, A14, B3, B5, B13 (over 5 dB). Bank A was also scored on JX-03 notes that were never fitted.
+- **Planet, Juicy Funk**: inverted ENV on the filter. **Chime**: METAL with DCO-2 8.2 semitones above DCO-1's pitch (162 and 261 Hz). **Pulsar**: random LFO at 12.5 steps/s (one JX-3P passage agrees). **Voice**: a fixed-width pulse with the resonance on its 3rd harmonic.
+- Vibrato on the JX-03: Violin 5.5 Hz +-11 cents, Song Whistle 6.3 Hz +-47 cents, both delayed. Voice has none on the JX-3P, so ours is on the wheel only.
+- Not measured, chosen: Chorus on for all 32, and the vibrato rate where a patch has none.
+- Read the player's hands before trusting a filmed demo: passages with a hand on the panel or the ribbon were dropped.
+
 ## What nobody has settled
 Envelope times above 6, the HPF knob table, the noise level, LFO Delay, tolerance of Pitch Follow between units. A recording of a real unit at known settings would settle each one.
 
