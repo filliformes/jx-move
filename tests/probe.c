@@ -27,6 +27,15 @@ static double amp(double f, int n) {             /* windowed single-bin amplitud
     double r = 0, q = 0, w = 0; for (int i = 0; i < n; i++) { double h = .5 - .5 * cos(2*M_PI*i/n), p = 2*M_PI*f*i/SR; r += h*buf[0][i]*cos(p); q += h*buf[0][i]*sin(p); w += h; }
     return 2 * hypot(r, q) / w;
 }
+static double peak(int n) { double m = 0; for (int c = 0; c < 2; c++) for (int i = 0; i < n; i++) if (fabs(buf[c][i]) > m) m = fabs(buf[c][i]); return m; }
+static double kloud(int n) {                     /* BS.1770 K-weighted power of the loudest 200 ms, both channels */
+    static double e[SR*4/441]; int f = n/441; memset(e,0,sizeof e);
+    double K = tan(M_PI*1681.974/SR), Vh = pow(10,3.99984/20), Vb = pow(Vh,.499667), Q = .707175, d = 1+K/Q+K*K;
+    double B[2][3] = {{(Vh+Vb*K/Q+K*K)/d, 2*(K*K-Vh)/d, (Vh-Vb*K/Q+K*K)/d}}, C[2][2] = {{2*(K*K-1)/d, (1-K/Q+K*K)/d}};
+    K = tan(M_PI*38.1355/SR); Q = .500327; d = 1+K/Q+K*K; B[1][0] = 1; B[1][1] = -2; B[1][2] = 1; C[1][0] = 2*(K*K-1)/d; C[1][1] = (1-K/Q+K*K)/d;
+    for (int c = 0; c < 2; c++) { double z[2][2] = {{0}}; for (int i = 0; i < f*441; i++) { double x = buf[c][i]; for (int k = 0; k < 2; k++) { double y = B[k][0]*x + z[k][0]; z[k][0] = B[k][1]*x - C[k][0]*y + z[k][1]; z[k][1] = B[k][2]*x - C[k][1]*y; x = y; } e[i/441] += x*x/441; } }
+    double mx = 0; for (int i = 0; i + 20 <= f; i += 2) { double w = 0; for (int k = 0; k < 20; k++) w += e[i+k]/20; if (w > mx) mx = w; } return mx;
+}
 static double rms(int a, int b) { double e = 0; for (int i = a; i < b; i++) e += buf[0][i]*buf[0][i]; return sqrt(e / (b - a)); }
 static double db(double x) { return 20 * log10(x + 1e-12); }
 static double peakf(double lo, double hi, int n) { double b = 0, bf = 0; for (double f = lo; f < hi; f *= 1.002) { double a = amp(f, n); if (a > b) b = a, bf = f; }
@@ -77,6 +86,9 @@ static void robust(void) {
         for (int i = 0; i < 6; i++) for (int j = 0; j < 4; j++) if (!isfinite(*(volatile float*)&s->v[i].s[j]) || fabsf(s->v[i].s[j]) > 20) bad++;
         A->get_param(s,"state",st,sizeof st); synth_t *q = A->create_instance(0,0); A->set_param(q,"state",st); A->get_param(q,"state",st2,sizeof st2); if (strcmp(st,st2)) { bad++; printf("state differs: %s\n", PRESETS[p].name); }
         A->destroy_instance(q); A->destroy_instance(s); }
+    { synth_t *q = A->create_instance(0,0), *z = A->create_instance(0,0); static char st[8192]; A->set_param(q,"preset","C5"); A->get_param(q,"state",st,sizeof st); A->set_param(z,"state",st);
+      check("patch trim survives save and load (dB)", z->trim, q->trim, .006); char *e = strstr(st,",\"trim\""); if (e) { char *g = strchr(e+1,','); memmove(e,g,strlen(g)+1); } A->set_param(z,"state",st);
+      check("a set saved before the trim keeps its level", z->trim, 0, 0); A->destroy_instance(q); A->destroy_instance(z); }
     check("presets with a bad voice or state round trip", bad, 0, 0); check("loudest sample", worst, .9, .1001);
     bad = 0; uint32_t g = 12345; for (int k = 0; k < 120; k++) { synth_t *s = A->create_instance(0,0); for (unsigned i = 0; i < sizeof PANEL_KEYS/sizeof PANEL_KEYS[0]; i++) A->set_param(s,PANEL_KEYS[i], xs(&g)&1 ? "10" : "0"); 
         char v[4]; const char *e[] = {"wave1","wave2","xmod","lfo_wave","chorus","range1","range2","env_pol","fm_env2"}; for (int i = 0; i < 9; i++) { snprintf(v,4,"%u",xs(&g)%3); A->set_param(s,e[i],v); }
@@ -98,6 +110,15 @@ int main(int c, char **v) {
         int n = (int)(atof(v[4])*SR/128)*128, by = n*4, x; short h; FILE *f = fopen(v[2],"wb");
         fwrite("RIFF",1,4,f); x = 36+by; fwrite(&x,4,1,f); fwrite("WAVEfmt ",1,8,f); x = 16; fwrite(&x,4,1,f); h = 1; fwrite(&h,2,1,f); h = 2; fwrite(&h,2,1,f); x = SR; fwrite(&x,4,1,f); x = SR*4; fwrite(&x,4,1,f); h = 4; fwrite(&h,2,1,f); h = 16; fwrite(&h,2,1,f); fwrite("data",1,4,f); fwrite(&by,4,1,f);
         int16_t b[256]; for (int k = 0; k < n/128; k++) { A->render_block(s,b,128); fwrite(b,4,128,f); } fclose(f); return 0;
+    }
+    if (c > 3 && !strcmp(v[1],"level")) {       /* level FROM TO: loudness (LKFS, loudest 200 ms) and peak of five ways of playing, for tests/level.py */
+        const int play[5][4] = {{36,0},{48,0},{60,0},{55,60,64,0},{67,72,76,0}};
+        for (int p = atoi(v[2]); p < atoi(v[3]) && p < PRESET_COUNT; p++) { printf("%d|%s|%.2f", p, PRESETS[p].name, PRESETS[p].trim);
+            for (int q = 0; q < 5; q++) { double st = 0, pk = 0; for (int r = 0; r < 10; r++) {
+                synth_t *s = A->create_instance(0,0); s->grng = (r + 1) * 2654435761u; /* else the seed is the heap address: the same for every run */ A->set_param(s,"preset",PRESETS[p].name); run(s, 128*(40 + 37*r), 0); int m = 0; while (play[q][m]) m++;
+                if (PRESETS[p].poly != POLY_6) m = 1; for (int i = 0; i < m; i++) non(s, play[q][i]); int n = PRESETS[p].a > .6f ? SR*4 : SR*2; run(s, n, 1); st += kloud(n); double x = peak(n); if (x > pk) pk = x; A->destroy_instance(s); }
+                printf("|%.2f|%.3f", 10*log10(st/10 + 1e-12) - .691, pk); } printf("\n"); }
+        return 0;
     }
     if (c > 1 && !strcmp(v[1],"loud")) {        /* loudest 50 ms, peak, spectral centroid-free: level sheet of every patch */
         for (int p = 0; p < PRESET_COUNT; p++) { double st = 0, pk = 0; for (int r = 0; r < 4; r++) { synth_t *s = A->create_instance(0,0); A->set_param(s,"preset",PRESETS[p].name);

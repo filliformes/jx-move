@@ -85,6 +85,10 @@ When changing a page's knobs, update BOTH the C `get_param("ui_hierarchy")` stri
   patches use their own tape VCA Level; the originals' `lvl` are normalised to the factory median
   short-term loudness (≈0.18). Never go back to a blanket output tanh (it overloaded the
   user's interface).
+- **Patch level**: every `PRESETS[]` row ends with an output `trim` in dB, applied after the voice (with Volume,
+  before `softlim`). It evens out the patches without touching the tape's VCA Level or the drive. Measured, never
+  typed: after any change to a patch or the engine run `python tests/level.py write` (twice), then
+  `python tests/level.py check` (fails past +2/-3 dB). State carries `"trim"`; sets without it load at 0 dB.
 - Voices start from silence at a random DCO phase (free-running counters); otherwise chords and
   Unison sum coherently. Allocation: same note -> free -> quietest released -> oldest.
 - Probes: `tests/probe.c` via `tests/run.sh` (checks, `loud`, `wav`).

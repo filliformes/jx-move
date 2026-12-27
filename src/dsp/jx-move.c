@@ -296,6 +296,7 @@ typedef struct {
     int   bend_range;       /* semitones */
     int   poly;
     float volume;           /* master 0..1 */
+    float trim;             /* patch output trim, dB: evens out the patches after the voice, no knob */
     float drift;            /* 0..1 analog amount */
 
     int   preset;
@@ -745,6 +746,7 @@ static void render_block(void *instance, int16_t *out_lr, int frames) {
         s->idle_n = 0;
     }
 
+    const float trim_g = powf(10.0f, s->trim * 0.05f);
     /* per-block constants for the 10 ms CPU loop */
     const float atk = attack_s(s->attack);
     const float kd  = expf(-CTL_DT / decay_tau(s->decay));
@@ -758,7 +760,7 @@ static void render_block(void *instance, int16_t *out_lr, int frames) {
     if (!s->sm_ready) {                    /* first block: start AT the knobs, no glide */
         s->sm.cutoff = s->cutoff; s->sm.resonance = s->resonance; s->sm.env_mod = s->env_mod;
         s->sm.lfo_mod = s->lfo_mod; s->sm.key_follow = s->key_follow; s->sm.hp_g = hp_g_t;
-        s->sm.src_mix = s->src_mix; s->sm.vca_level = s->vca_level; s->sm.volume = s->volume;
+        s->sm.src_mix = s->src_mix; s->sm.vca_level = s->vca_level; s->sm.volume = s->volume * trim_g;
         s->sm.sustain = s->sustain; s->sm.lfo_pitch = s->lfo_pitch; s->sm.env_pitch = s->env_pitch;
         s->sm.tune2 = s->tune2; s->sm.fine2 = s->fine2; s->sm.master_tune = s->master_tune;
         s->sm_ready = 1;
@@ -783,7 +785,7 @@ static void render_block(void *instance, int16_t *out_lr, int frames) {
 #define SMOOTH(f, t) s->sm.f += SM_COEF * ((t) - s->sm.f)
         SMOOTH(cutoff, s->cutoff);     SMOOTH(resonance, s->resonance); SMOOTH(env_mod, s->env_mod);
         SMOOTH(lfo_mod, s->lfo_mod);   SMOOTH(key_follow, s->key_follow); SMOOTH(hp_g, hp_g_t);
-        SMOOTH(src_mix, s->src_mix);   SMOOTH(vca_level, s->vca_level);  SMOOTH(volume, s->volume);
+        SMOOTH(src_mix, s->src_mix);   SMOOTH(vca_level, s->vca_level);  SMOOTH(volume, s->volume * trim_g);
         SMOOTH(sustain, s->sustain);   SMOOTH(lfo_pitch, s->lfo_pitch);  SMOOTH(env_pitch, s->env_pitch);
         SMOOTH(tune2, s->tune2);       SMOOTH(fine2, s->fine2);          SMOOTH(master_tune, s->master_tune);
 #undef SMOOTH
@@ -1044,6 +1046,7 @@ typedef struct {
     float hpf, cut, res, lfoM, envM, kf; int ePol, vca;
     float a, d, su, re; int lw; float lrate, ldel, lvl;
     int   cho, poly;
+    float trim;             /* dB, measured by tests/level.py: tape VCA Levels stay as they are */
 } preset_t;
 
 static const preset_t PRESETS[] = {
@@ -1052,115 +1055,115 @@ static const preset_t PRESETS[] = {
   *    panel; settings voiced on this engine after Roland's own C/D programming style
   *    (LFO Trigger vibrato, fine-detuned DCO pairs, chorus on) and descriptions of each
   *    sound. Replace with a tape dump of A/B copied into C/D when available. */
- {"A1 String I",         R8,WS, R8,WS, XM_OFF, 0, 14, 0.500f, 0.371f,0.000f, 0, 0, 0, 0, 0,  0.071f,0.597f,0.088f,0.000f,0.047f,0.519f, 0, VCA_ENV, 0.039f,0.208f,0.900f,0.258f, LFO_SINE, 0.646f,0.061f,0.304f, CHO_I, POLY_6},
- {"A2 String II",        R8,WS, R8, WS, XM_OFF, 0, 17, 0.500f, 0.371f,0.000f, 0, 0, 0, 0, 0,  0.080f,0.604f,0.088f,0.000f,0.029f,0.519f, 0, VCA_ENV, 0.010f,0.185f,0.850f,0.210f, LFO_SINE, 0.646f,0.061f,0.294f, CHO_I, POLY_6},
- {"A3 Organ I",          R8,WQ, R4,WQ, XM_OFF, 0, 2, 0.450f, 0.282f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.423f,0.263f,0.000f,0.224f,0.708f, 0, VCA_GATE, 0.000f,0.176f,0.000f,0.088f, LFO_SINE, 0.468f,0.000f,0.374f, CHO_I, POLY_6},
- {"A4 Organ II",         R8,WP, R4,WQ, XM_OFF, 0, 3, 0.500f, 0.282f,0.000f, 0, 0, 0, 0, 0,  0.071f,0.408f,0.175f,0.000f,0.176f,0.708f, 0, VCA_GATE, 0.000f,0.146f,0.000f,0.088f, LFO_SINE, 0.468f,0.000f,0.407f, CHO_I, POLY_6},
- {"A5 Organ III",        R16,WQ, R4,WQ, XM_OFF, 7, 4, 0.450f, 0.000f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.574f,0.044f,0.000f,0.029f,0.566f, 0, VCA_ENV, 0.010f,0.072f,1.000f,0.200f, LFO_SINE, 0.468f,0.000f,0.237f, CHO_I, POLY_6},
- {"A6 Brass I",          R8,WS, R8,WS, XM_OFF, 0, 12, 0.500f, 0.282f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.370f,0.175f,0.000f,0.324f,0.519f, 0, VCA_ENV, 0.010f,0.311f,0.550f,0.352f, LFO_SINE, 0.646f,0.061f,0.534f, CHO_I, POLY_6},
- {"A7 Brass II",         R8,WS, R8, WS, XM_OFF, 0, 10, 0.500f, 0.282f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.226f,0.175f,0.000f,0.282f,0.519f, 0, VCA_ENV, 0.005f,0.604f,0.200f,0.190f, LFO_SINE, 0.646f,0.061f,0.433f, CHO_I, POLY_6},
- {"A8 Electric Piano I", R8,WQ, R4,WQ, XM_OFF, 0, 5, 0.300f, 0.000f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.294f,0.131f,0.368f,0.147f,0.755f, 0, VCA_ENV, 0.000f,0.604f,0.450f,0.272f, LFO_SINE, 0.244f,0.000f,0.346f, CHO_I, POLY_6},
- {"A9 Electric Piano II", R8, WS, R8,WQ, XM_OFF, 0, 5, 0.500f, 0.000f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.204f,0.481f,0.000f,0.265f,0.755f, 0, VCA_ENV, 0.000f,0.283f,0.100f,0.210f, LFO_SINE, 0.244f,0.000f,1.000f,   CHO_I, POLY_6},
- {"A10 Clav",            R8,WP, R4,WP, XM_OFF, 0, 6, 0.500f, 0.000f,0.000f, 0, 0, 0, 0, 0,  0.071f,0.241f,0.394f,0.000f,0.235f,0.943f, 0, VCA_ENV, 0.000f,0.512f,0.050f,0.136f, LFO_SINE, 0.244f,0.000f,0.688f,   CHO_I, POLY_6},
- {"A11 Harpsichord",     R8,WS, R4,WP, XM_OFF, 0, 4, 0.500f, 0.000f,0.000f, 0, 0, 0, 0, 0,  0.094f,0.672f,0.131f,0.000f,0.147f,0.943f, 0, VCA_ENV, 0.000f,0.576f,0.000f,0.294f, LFO_SINE, 0.244f,0.000f,0.457f, CHO_I, POLY_6},
- {"A12 Vibraphone",      R4,WQ, R8,WQ, XM_OFF, 0, 0, 0.350f, 0.000f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.219f,0.263f,0.521f,0.088f,0.943f, 0, VCA_ENV, 0.000f,0.576f,0.000f,0.455f, LFO_SINE, 0.278f,0.000f,0.479f, CHO_I, POLY_6},
- {"A13 Chime",           R8,WQ, R4,WS, XM_METAL, 7, 0, 0.550f, 0.000f,0.000f, 0, 0, 0, 0, 0,  0.067f,0.430f,0.219f,0.000f,0.206f,0.943f, 0, VCA_ENV, 0.000f,0.680f,0.350f,0.635f, LFO_SINE, 0.244f,0.000f,0.415f, CHO_I, POLY_6},
- {"A14 Celesta",         R4,WQ, R4,WP, XM_OFF, 12, 0, 0.300f, 0.000f,0.000f, 0, 0, 0, 0, 0,  0.071f,0.446f,0.525f,0.000f,0.206f,0.943f, 0, VCA_ENV, 0.000f,0.562f,0.000f,0.390f, LFO_SINE, 0.244f,0.000f,0.838f, CHO_I, POLY_6},
- {"A15 Accordion",       R8,WP, R8,WP, XM_OFF, 0, 14, 0.500f, 0.000f,0.000f, 0, 0, 0, 0, 0,  0.071f,0.498f,0.131f,0.000f,0.029f,0.566f, 0, VCA_ENV, 0.007f,0.072f,1.000f,0.120f, LFO_SINE, 0.244f,0.000f,0.409f,   CHO_I, POLY_6},
- {"A16 Voice",           R8,WS, R8,WS, XM_OFF, 0, 6, 0.500f, 0.681f,0.000f, 0, 1, 0, 1, 0,  0.067f,0.529f,0.525f,0.000f,0.000f,0.283f, 0, VCA_ENV, 0.034f,0.234f,0.950f,0.258f, LFO_SINE, 0.646f,0.061f,0.522f, CHO_I, POLY_6},
- {"B1 Violin",           R8,WS, R8,WS, XM_OFF, 0, 8, 0.500f, 0.371f,0.000f, 0, 1, 0, 1, 0,  0.080f,0.446f,0.131f,0.000f,0.118f,0.566f, 0, VCA_ENV, 0.034f,0.234f,0.800f,0.176f, LFO_SINE, 0.606f,0.165f,0.330f,   CHO_I, POLY_6},
- {"B2 Flute",            R8,WQ, R8,WN, XM_OFF, 0, 0, 0.150f, 0.282f,0.000f, 0, 1, 0, 0, 0,  0.000f,0.408f,0.088f,0.000f,0.088f,0.849f, 0, VCA_ENV, 0.015f,0.185f,0.850f,0.136f, LFO_SINE, 0.533f,0.135f,0.280f, CHO_I, POLY_6},
- {"B3 Oboe",             R8,WP, R8,WP, XM_OFF, 0, 0, 0.500f, 0.202f,0.000f, 0, 1, 0, 1, 0,  0.094f,0.498f,0.306f,0.000f,0.059f,0.755f, 0, VCA_ENV, 0.008f,0.185f,0.800f,0.120f, LFO_SINE, 0.533f,0.135f,0.913f,   CHO_I, POLY_6},
- {"B4 Song Whistle",     R4,WQ, R4,WQ, XM_OFF, 0, 0, 0.000f, 0.371f,0.000f, 0, 1, 0, 0, 0,  0.000f,0.408f,0.481f,0.000f,0.059f,0.943f, 0, VCA_ENV, 0.015f,0.146f,0.900f,0.155f, LFO_SINE, 0.533f,0.091f,0.472f, CHO_I, POLY_6},
- {"B5 Synth Brass I",    R8,WS, R8,WS, XM_OFF, 0, 14, 0.500f, 0.282f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.332f,0.088f,0.000f,0.353f,0.566f, 0, VCA_ENV, 0.015f,0.311f,0.550f,0.294f, LFO_SINE, 0.646f,0.061f,0.428f, CHO_I, POLY_6},
- {"B6 Synth Brass II",   R16,WS, R8,WS, XM_OFF, 0, 12, 0.500f, 0.282f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.370f,0.175f,0.000f,0.294f,0.566f, 0, VCA_ENV, 0.034f,0.297f,0.600f,0.334f, LFO_SINE, 0.646f,0.061f,0.415f, CHO_I, POLY_6},
- {"B7 Dist Guitar",      R8,WS, R8,WQ, XM_OFF, 7, 0, 0.500f, 0.282f,0.000f, 0, 0, 0, 0, 0,  0.067f,0.597f,0.219f,0.000f,0.118f,0.566f, 0, VCA_ENV, 0.000f,0.604f,0.500f,0.155f, LFO_SINE, 0.646f,0.061f,0.800f,   CHO_I, POLY_6},
- {"B8 Juicy Funk",       R8,WS, R8,WS, XM_OFF, 0, 15, 0.500f, 0.282f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.468f,0.481f,0.000f,0.265f,0.660f, 0, VCA_ENV, 0.000f,0.476f,0.250f,0.176f, LFO_SINE, 0.646f,0.061f,0.797f, CHO_I, POLY_6},
- {"B9 Filter Flow",      R8,WS, R8,WS, XM_OFF, 0, 14, 0.500f, 0.202f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.408f,0.613f,0.751f,0.088f,0.566f, 0, VCA_ENV, 0.142f,0.376f,0.700f,0.432f, LFO_SINE, 0.045f,0.061f,0.660f, CHO_I, POLY_6},
- {"B10 Fat Fifth",       R16,WS, R16,WS, XM_OFF, 7, 12, 0.500f, 0.282f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.408f,0.219f,0.000f,0.235f,0.566f, 0, VCA_ENV, 0.004f,0.297f,0.500f,0.176f, LFO_SINE, 0.646f,0.061f,0.604f, CHO_I, POLY_6},
- {"B11 Sync Wah",        R8,WS, R8,WS, XM_SYNC, 5, 0, 0.800f, 0.000f,0.160f, 0, 0, 0, 0, 1,  0.000f,0.529f,0.394f,0.000f,0.235f,0.566f, 0, VCA_ENV, 0.000f,0.208f,0.200f,0.155f, LFO_SINE, 0.646f,0.000f,0.859f, CHO_I, POLY_6},
- {"B12 Sync Sweep",      R8,WS, R8,WS, XM_SYNC, 0, 0, 0.800f, 0.000f,0.360f, 0, 0, 0, 0, 1,  0.000f,0.559f,0.088f,0.000f,0.059f,0.566f, 0, VCA_ENV, 0.102f,0.376f,0.300f,0.200f, LFO_SINE, 0.646f,0.000f,0.284f, CHO_I, POLY_6},
- {"B13 Funky Clav",      R8,WP, R4,WP, XM_OFF, 0, 0, 0.500f, 0.000f,0.000f, 0, 0, 0, 0, 0,  0.094f,0.498f,0.481f,0.000f,0.324f,0.943f, 0, VCA_ENV, 0.000f,0.476f,0.050f,0.120f, LFO_SINE, 0.244f,0.000f,1.000f,   CHO_I, POLY_6},
- {"B14 Pulsar",          R8,WS, R8,WQ, XM_OFF, 0, 6, 0.500f, 0.000f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.446f,0.525f,0.889f,0.059f,0.566f, 0, VCA_ENV, 0.034f,0.234f,0.800f,0.334f, LFO_RANDOM, 0.646f,0.000f,0.553f, CHO_I, POLY_6},
- {"B15 Planet",          R8,WS, R4,WS, XM_METAL, 3, 0, 0.600f, 0.681f,0.000f, 0, 0, 0, 1, 0,  0.000f,0.483f,0.438f,0.000f,0.088f,0.566f, 0, VCA_ENV, 0.071f,0.376f,0.700f,0.558f, LFO_SINE, 0.176f,0.000f,0.591f, CHO_I, POLY_6},
- {"B16 Jet",             R8,WS, R8,WN, XM_OFF, 0, 0, 1.000f, 0.000f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.256f,0.744f,0.889f,0.294f,0.000f, 0, VCA_ENV, 0.595f,0.604f,0.400f,0.722f, LFO_SINE, 0.014f,0.000f,1.000f, CHO_I, POLY_6},
+ {"A1 String I",         R8,WS, R8,WS, XM_OFF, 0, 14, 0.500f, 0.371f,0.000f, 0, 0, 0, 0, 0,  0.071f,0.597f,0.088f,0.000f,0.047f,0.519f, 0, VCA_ENV, 0.039f,0.208f,0.900f,0.258f, LFO_SINE, 0.646f,0.061f,0.304f, CHO_I, POLY_6, -3.2f},
+ {"A2 String II",        R8,WS, R8, WS, XM_OFF, 0, 17, 0.500f, 0.371f,0.000f, 0, 0, 0, 0, 0,  0.080f,0.604f,0.088f,0.000f,0.029f,0.519f, 0, VCA_ENV, 0.010f,0.185f,0.850f,0.210f, LFO_SINE, 0.646f,0.061f,0.294f, CHO_I, POLY_6, -2.2f},
+ {"A3 Organ I",          R8,WQ, R4,WQ, XM_OFF, 0, 2, 0.450f, 0.282f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.423f,0.263f,0.000f,0.224f,0.708f, 0, VCA_GATE, 0.000f,0.176f,0.000f,0.088f, LFO_SINE, 0.468f,0.000f,0.374f, CHO_I, POLY_6, -1.8f},
+ {"A4 Organ II",         R8,WP, R4,WQ, XM_OFF, 0, 3, 0.500f, 0.282f,0.000f, 0, 0, 0, 0, 0,  0.071f,0.408f,0.175f,0.000f,0.176f,0.708f, 0, VCA_GATE, 0.000f,0.146f,0.000f,0.088f, LFO_SINE, 0.468f,0.000f,0.407f, CHO_I, POLY_6, -2.1f},
+ {"A5 Organ III",        R16,WQ, R4,WQ, XM_OFF, 7, 4, 0.450f, 0.000f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.574f,0.044f,0.000f,0.029f,0.566f, 0, VCA_ENV, 0.010f,0.072f,1.000f,0.200f, LFO_SINE, 0.468f,0.000f,0.237f, CHO_I, POLY_6, -1.7f},
+ {"A6 Brass I",          R8,WS, R8,WS, XM_OFF, 0, 12, 0.500f, 0.282f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.370f,0.175f,0.000f,0.324f,0.519f, 0, VCA_ENV, 0.010f,0.311f,0.550f,0.352f, LFO_SINE, 0.646f,0.061f,0.534f, CHO_I, POLY_6, -2.9f},
+ {"A7 Brass II",         R8,WS, R8, WS, XM_OFF, 0, 10, 0.500f, 0.282f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.226f,0.175f,0.000f,0.282f,0.519f, 0, VCA_ENV, 0.005f,0.604f,0.200f,0.190f, LFO_SINE, 0.646f,0.061f,0.433f, CHO_I, POLY_6, -2.6f},
+ {"A8 Electric Piano I", R8,WQ, R4,WQ, XM_OFF, 0, 5, 0.300f, 0.000f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.294f,0.131f,0.368f,0.147f,0.755f, 0, VCA_ENV, 0.000f,0.604f,0.450f,0.272f, LFO_SINE, 0.244f,0.000f,0.346f, CHO_I, POLY_6, -1.1f},
+ {"A9 Electric Piano II", R8, WS, R8,WQ, XM_OFF, 0, 5, 0.500f, 0.000f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.204f,0.481f,0.000f,0.265f,0.755f, 0, VCA_ENV, 0.000f,0.283f,0.100f,0.210f, LFO_SINE, 0.244f,0.000f,1.000f,   CHO_I, POLY_6, 0.9f},
+ {"A10 Clav",            R8,WP, R4,WP, XM_OFF, 0, 6, 0.500f, 0.000f,0.000f, 0, 0, 0, 0, 0,  0.071f,0.241f,0.394f,0.000f,0.235f,0.943f, 0, VCA_ENV, 0.000f,0.512f,0.050f,0.136f, LFO_SINE, 0.244f,0.000f,0.688f,   CHO_I, POLY_6, 2.8f},
+ {"A11 Harpsichord",     R8,WS, R4,WP, XM_OFF, 0, 4, 0.500f, 0.000f,0.000f, 0, 0, 0, 0, 0,  0.094f,0.672f,0.131f,0.000f,0.147f,0.943f, 0, VCA_ENV, 0.000f,0.576f,0.000f,0.294f, LFO_SINE, 0.244f,0.000f,0.457f, CHO_I, POLY_6, -1.1f},
+ {"A12 Vibraphone",      R4,WQ, R8,WQ, XM_OFF, 0, 0, 0.350f, 0.000f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.219f,0.263f,0.521f,0.088f,0.943f, 0, VCA_ENV, 0.000f,0.576f,0.000f,0.455f, LFO_SINE, 0.278f,0.000f,0.479f, CHO_I, POLY_6, -0.2f},
+ {"A13 Chime",           R8,WQ, R4,WS, XM_METAL, 7, 0, 0.550f, 0.000f,0.000f, 0, 0, 0, 0, 0,  0.067f,0.430f,0.219f,0.000f,0.206f,0.943f, 0, VCA_ENV, 0.000f,0.680f,0.350f,0.635f, LFO_SINE, 0.244f,0.000f,0.415f, CHO_I, POLY_6, -3.1f},
+ {"A14 Celesta",         R4,WQ, R4,WP, XM_OFF, 12, 0, 0.300f, 0.000f,0.000f, 0, 0, 0, 0, 0,  0.071f,0.446f,0.525f,0.000f,0.206f,0.943f, 0, VCA_ENV, 0.000f,0.562f,0.000f,0.390f, LFO_SINE, 0.244f,0.000f,0.838f, CHO_I, POLY_6, -2.7f},
+ {"A15 Accordion",       R8,WP, R8,WP, XM_OFF, 0, 14, 0.500f, 0.000f,0.000f, 0, 0, 0, 0, 0,  0.071f,0.498f,0.131f,0.000f,0.029f,0.566f, 0, VCA_ENV, 0.007f,0.072f,1.000f,0.120f, LFO_SINE, 0.244f,0.000f,0.409f,   CHO_I, POLY_6, 5.8f},
+ {"A16 Voice",           R8,WS, R8,WS, XM_OFF, 0, 6, 0.500f, 0.681f,0.000f, 0, 1, 0, 1, 0,  0.067f,0.529f,0.525f,0.000f,0.000f,0.283f, 0, VCA_ENV, 0.034f,0.234f,0.950f,0.258f, LFO_SINE, 0.646f,0.061f,0.522f, CHO_I, POLY_6, -2.2f},
+ {"B1 Violin",           R8,WS, R8,WS, XM_OFF, 0, 8, 0.500f, 0.371f,0.000f, 0, 1, 0, 1, 0,  0.080f,0.446f,0.131f,0.000f,0.118f,0.566f, 0, VCA_ENV, 0.034f,0.234f,0.800f,0.176f, LFO_SINE, 0.606f,0.165f,0.330f,   CHO_I, POLY_6, -1.9f},
+ {"B2 Flute",            R8,WQ, R8,WN, XM_OFF, 0, 0, 0.150f, 0.282f,0.000f, 0, 1, 0, 0, 0,  0.000f,0.408f,0.088f,0.000f,0.088f,0.849f, 0, VCA_ENV, 0.015f,0.185f,0.850f,0.136f, LFO_SINE, 0.533f,0.135f,0.280f, CHO_I, POLY_6, -1.8f},
+ {"B3 Oboe",             R8,WP, R8,WP, XM_OFF, 0, 0, 0.500f, 0.202f,0.000f, 0, 1, 0, 1, 0,  0.094f,0.498f,0.306f,0.000f,0.059f,0.755f, 0, VCA_ENV, 0.008f,0.185f,0.800f,0.120f, LFO_SINE, 0.533f,0.135f,0.913f,   CHO_I, POLY_6, 0.5f},
+ {"B4 Song Whistle",     R4,WQ, R4,WQ, XM_OFF, 0, 0, 0.000f, 0.371f,0.000f, 0, 1, 0, 0, 0,  0.000f,0.408f,0.481f,0.000f,0.059f,0.943f, 0, VCA_ENV, 0.015f,0.146f,0.900f,0.155f, LFO_SINE, 0.533f,0.091f,0.472f, CHO_I, POLY_6, -3.5f},
+ {"B5 Synth Brass I",    R8,WS, R8,WS, XM_OFF, 0, 14, 0.500f, 0.282f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.332f,0.088f,0.000f,0.353f,0.566f, 0, VCA_ENV, 0.015f,0.311f,0.550f,0.294f, LFO_SINE, 0.646f,0.061f,0.428f, CHO_I, POLY_6, -1.8f},
+ {"B6 Synth Brass II",   R16,WS, R8,WS, XM_OFF, 0, 12, 0.500f, 0.282f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.370f,0.175f,0.000f,0.294f,0.566f, 0, VCA_ENV, 0.034f,0.297f,0.600f,0.334f, LFO_SINE, 0.646f,0.061f,0.415f, CHO_I, POLY_6, 0.1f},
+ {"B7 Dist Guitar",      R8,WS, R8,WQ, XM_OFF, 7, 0, 0.500f, 0.282f,0.000f, 0, 0, 0, 0, 0,  0.067f,0.597f,0.219f,0.000f,0.118f,0.566f, 0, VCA_ENV, 0.000f,0.604f,0.500f,0.155f, LFO_SINE, 0.646f,0.061f,0.800f,   CHO_I, POLY_6, -7.9f},
+ {"B8 Juicy Funk",       R8,WS, R8,WS, XM_OFF, 0, 15, 0.500f, 0.282f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.468f,0.481f,0.000f,0.265f,0.660f, 0, VCA_ENV, 0.000f,0.476f,0.250f,0.176f, LFO_SINE, 0.646f,0.061f,0.797f, CHO_I, POLY_6, -0.5f},
+ {"B9 Filter Flow",      R8,WS, R8,WS, XM_OFF, 0, 14, 0.500f, 0.202f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.408f,0.613f,0.751f,0.088f,0.566f, 0, VCA_ENV, 0.142f,0.376f,0.700f,0.432f, LFO_SINE, 0.045f,0.061f,0.660f, CHO_I, POLY_6, -2.4f},
+ {"B10 Fat Fifth",       R16,WS, R16,WS, XM_OFF, 7, 12, 0.500f, 0.282f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.408f,0.219f,0.000f,0.235f,0.566f, 0, VCA_ENV, 0.004f,0.297f,0.500f,0.176f, LFO_SINE, 0.646f,0.061f,0.604f, CHO_I, POLY_6, -0.9f},
+ {"B11 Sync Wah",        R8,WS, R8,WS, XM_SYNC, 5, 0, 0.800f, 0.000f,0.160f, 0, 0, 0, 0, 1,  0.000f,0.529f,0.394f,0.000f,0.235f,0.566f, 0, VCA_ENV, 0.000f,0.208f,0.200f,0.155f, LFO_SINE, 0.646f,0.000f,0.859f, CHO_I, POLY_6, 2.0f},
+ {"B12 Sync Sweep",      R8,WS, R8,WS, XM_SYNC, 0, 0, 0.800f, 0.000f,0.360f, 0, 0, 0, 0, 1,  0.000f,0.559f,0.088f,0.000f,0.059f,0.566f, 0, VCA_ENV, 0.102f,0.376f,0.300f,0.200f, LFO_SINE, 0.646f,0.000f,0.284f, CHO_I, POLY_6, -0.2f},
+ {"B13 Funky Clav",      R8,WP, R4,WP, XM_OFF, 0, 0, 0.500f, 0.000f,0.000f, 0, 0, 0, 0, 0,  0.094f,0.498f,0.481f,0.000f,0.324f,0.943f, 0, VCA_ENV, 0.000f,0.476f,0.050f,0.120f, LFO_SINE, 0.244f,0.000f,1.000f,   CHO_I, POLY_6, 1.6f},
+ {"B14 Pulsar",          R8,WS, R8,WQ, XM_OFF, 0, 6, 0.500f, 0.000f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.446f,0.525f,0.889f,0.059f,0.566f, 0, VCA_ENV, 0.034f,0.234f,0.800f,0.334f, LFO_RANDOM, 0.646f,0.000f,0.553f, CHO_I, POLY_6, -1.8f},
+ {"B15 Planet",          R8,WS, R4,WS, XM_METAL, 3, 0, 0.600f, 0.681f,0.000f, 0, 0, 0, 1, 0,  0.000f,0.483f,0.438f,0.000f,0.088f,0.566f, 0, VCA_ENV, 0.071f,0.376f,0.700f,0.558f, LFO_SINE, 0.176f,0.000f,0.591f, CHO_I, POLY_6, -2.6f},
+ {"B16 Jet",             R8,WS, R8,WN, XM_OFF, 0, 0, 1.000f, 0.000f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.256f,0.744f,0.889f,0.294f,0.000f, 0, VCA_ENV, 0.595f,0.604f,0.400f,0.722f, LFO_SINE, 0.014f,0.000f,1.000f, CHO_I, POLY_6, 1.4f},
  /* ── JX-3P factory programmable bank C/D, decoded from the original factory data
   *    cassette (both tape copies of every patch verified by checksum). Knob
   *    positions are the tape's 0-254 pot readings; Tune+Fine folded into semitones
   *    + cents. Names are the JX-3P memory locations (the hardware has no names). */
- {"C1",             R16,WS, R16,WS, XM_OFF, 0, 2, 0.476f, 0.327f,0.350f, 0, 0, 0, 0, 0,  0.067f,0.535f,0.000f,0.000f,0.087f,0.673f, 0, VCA_ENV, 0.197f,0.287f,0.846f,0.276f, LFO_SINE, 0.787f,0.083f,0.339f, CHO_I, POLY_6},
- {"C2",             R8,WS, R8,WS, XM_OFF, 0, -8, 0.496f, 0.201f,0.000f, 1, 0, 0, 0, 0,  0.000f,0.606f,0.000f,0.000f,0.067f,0.465f, 0, VCA_ENV, 0.248f,0.244f,0.768f,0.220f, LFO_SINE, 0.819f,0.189f,0.280f, CHO_I, POLY_6},
- {"C3",             R16,WS, R16,WS, XM_OFF, 0, -17, 0.484f, 0.406f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.244f,1.000f,0.000f,0.098f,0.992f, 0, VCA_GATE, 0.000f,0.000f,0.000f,0.000f, LFO_SINE, 0.717f,0.244f,0.445f, CHO_I, POLY_6},
- {"C4",             R16,WQ, R4,WQ, XM_SYNC, 0, 7, 0.484f, 0.370f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.331f,0.484f,0.000f,0.138f,0.992f, 0, VCA_GATE, 0.000f,0.000f,0.000f,0.000f, LFO_SINE, 0.583f,0.028f,0.362f, CHO_I, POLY_6},
- {"C5",             R16,WS, R4,WS, XM_SYNC, 0, -16, 0.752f, 0.476f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.488f,0.000f,0.000f,0.047f,0.516f, 0, VCA_ENV, 0.154f,0.756f,0.791f,0.220f, LFO_SINE, 0.803f,0.165f,0.488f, CHO_I, POLY_6},
- {"C6",             R16,WS, R16,WS, XM_OFF, 0, -4, 0.000f, 0.476f,0.039f, 0, 0, 0, 0, 0,  0.000f,0.000f,0.000f,0.000f,1.000f,0.413f, 0, VCA_ENV, 0.161f,0.201f,0.618f,0.146f, LFO_SINE, 0.598f,0.130f,0.382f, CHO_OFF, POLY_6},
- {"C7",             R16,WS, R16,WS, XM_OFF, 0, 16, 0.000f, 0.579f,0.000f, 0, 0, 0, 0, 0,  0.165f,0.000f,0.000f,0.000f,0.571f,0.441f, 0, VCA_ENV, 0.185f,0.268f,0.496f,0.236f, LFO_SINE, 0.591f,0.000f,0.374f, CHO_I, POLY_6},
- {"C8",             R8,WS, R8,WQ, XM_SYNC, -5, -31, 0.992f, 0.000f,0.516f, 0, 0, 0, 0, 1,  0.587f,0.000f,0.500f,0.248f,0.457f,0.343f, 0, VCA_ENV, 0.000f,0.756f,0.531f,0.122f, LFO_SINE, 0.114f,0.000f,0.996f, CHO_OFF, POLY_6},
- {"C9",             R8,WS, R8,WQ, XM_SYNC, -9, 38, 1.000f, 0.244f,0.000f, 0, 0, 0, 0, 0,  0.390f,0.421f,0.161f,0.000f,0.110f,0.382f, 0, VCA_ENV, 0.000f,0.453f,0.276f,0.228f, LFO_SINE, 0.819f,0.075f,0.516f, CHO_I, POLY_6},
- {"C10",            R16,WQ, R16,WQ, XM_SYNC, -10, -21, 1.000f, 0.150f,0.000f, 0, 0, 0, 0, 0,  0.449f,0.248f,0.000f,0.000f,0.508f,0.512f, 0, VCA_ENV, 0.000f,0.717f,0.173f,0.118f, LFO_SINE, 0.563f,0.059f,0.331f, CHO_OFF, POLY_6},
- {"C11",            R8,WS, R4,WS, XM_OFF, 0, -19, 0.689f, 0.122f,0.000f, 0, 0, 0, 0, 0,  0.929f,1.000f,0.614f,0.000f,0.150f,0.512f, 0, VCA_ENV, 0.000f,0.472f,0.000f,0.094f, LFO_SINE, 0.783f,0.000f,0.854f, CHO_OFF, POLY_6},
- {"C12",            R8,WQ, R4,WQ, XM_OFF, 7, 4, 0.551f, 0.362f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.161f,0.000f,0.248f,0.311f,0.406f, 0, VCA_ENV, 0.000f,0.669f,0.000f,0.634f, LFO_SINE, 0.496f,0.000f,0.543f, CHO_OFF, POLY_6},
- {"C13",            R4,WS, R4,WS, XM_METAL, -8, -32, 1.000f, 0.000f,0.000f, 0, 0, 0, 0, 1,  0.000f,0.000f,0.118f,0.000f,0.445f,1.000f, 0, VCA_ENV, 0.000f,0.917f,0.000f,0.732f, LFO_SINE, 0.850f,0.232f,0.453f, CHO_I, POLY_6},
- {"C14",            R8,WQ, R4,WQ, XM_OFF, 12, 40, 0.949f, 0.559f,0.437f, 0, 0, 0, 0, 0,  0.992f,0.287f,0.000f,0.000f,0.469f,1.000f, 0, VCA_ENV, 0.000f,0.311f,0.000f,0.390f, LFO_SINE, 0.634f,0.244f,0.453f, CHO_OFF, POLY_6},
- {"C15",            R16,WS, R16,WS, XM_OFF, 12, 7, 0.783f, 0.000f,0.504f, 0, 1, 0, 1, 0,  1.000f,0.610f,0.248f,0.142f,0.087f,0.295f, 0, VCA_ENV, 0.130f,1.000f,0.732f,0.055f, LFO_SINE, 0.031f,0.000f,0.413f, CHO_I, POLY_6},
- {"C16",            R16,WP, R8,WQ, XM_SYNC, 0, 30, 0.000f, 0.453f,0.500f, 0, 1, 1, 0, 0,  0.461f,0.370f,0.803f,0.000f,0.051f,0.508f, 0, VCA_ENV, 0.165f,0.350f,0.992f,0.000f, LFO_SINE, 0.862f,0.465f,1.000f, CHO_OFF, POLY_6},
- {"D1",             R8,WS, R8,WS, XM_SYNC, 0, 17, 0.000f, 0.059f,0.000f, 0, 1, 1, 0, 1,  0.000f,0.717f,0.000f,0.035f,0.000f,0.390f, 0, VCA_ENV, 0.287f,0.315f,0.941f,0.173f, LFO_SINE, 0.866f,0.331f,0.248f, CHO_OFF, POLY_6},
- {"D2",             R4,WS, R4,WQ, XM_SYNC, 0, 8, 0.346f, 0.276f,0.000f, 1, 0, 0, 0, 0,  0.362f,0.339f,0.413f,0.118f,0.150f,0.591f, 0, VCA_ENV, 0.189f,0.457f,0.717f,0.110f, LFO_SINE, 0.657f,0.169f,0.437f, CHO_OFF, POLY_6},
- {"D3",             R8,WQ, R8,WQ, XM_SYNC, -9, 20, 1.000f, 0.087f,0.000f, 1, 0, 0, 0, 0,  1.000f,0.594f,0.409f,0.000f,0.000f,0.445f, 0, VCA_ENV, 0.157f,0.571f,1.000f,0.118f, LFO_SINE, 0.728f,0.122f,0.453f, CHO_OFF, POLY_6},
- {"D4",             R4,WQ, R8,WS, XM_OFF, 11, 22, 1.000f, 0.150f,0.039f, 0, 0, 0, 1, 1,  0.504f,0.287f,0.630f,0.047f,0.000f,1.000f, 0, VCA_ENV, 0.173f,0.311f,1.000f,0.118f, LFO_SINE, 0.787f,0.213f,0.528f, CHO_OFF, POLY_6},
- {"D5",             R8,WS, R8,WS, XM_OFF, -3, 26, 0.406f, 0.366f,0.110f, 0, 0, 0, 0, 1,  0.000f,0.402f,0.000f,0.000f,0.327f,0.925f, 0, VCA_GATE, 0.134f,0.000f,1.000f,0.004f, LFO_SINE, 0.740f,0.130f,0.248f, CHO_I, POLY_6},
- {"D6",             R16,WS, R16,WS, XM_OFF, 0, -4, 0.441f, 0.469f,0.039f, 0, 0, 0, 0, 0,  0.000f,0.055f,0.488f,0.000f,0.583f,0.413f, 0, VCA_ENV, 0.161f,0.260f,0.524f,0.000f, LFO_SINE, 0.693f,0.173f,0.563f, CHO_I, POLY_6},
- {"D7",             R16,WP, R16,WQ, XM_SYNC, 0, -2, 1.000f, 0.252f,0.685f, 1, 0, 0, 0, 1,  0.000f,0.575f,0.000f,0.000f,0.630f,0.677f, 0, VCA_GATE, 0.000f,0.610f,0.476f,0.000f, LFO_SINE, 0.630f,0.126f,0.177f, CHO_I, POLY_6},
- {"D8",             R16,WS, R16,WS, XM_OFF, 0, 17, 0.000f, 0.413f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.000f,0.886f,0.000f,0.791f,0.488f, 0, VCA_GATE, 0.142f,0.177f,0.504f,0.000f, LFO_SINE, 0.681f,0.087f,0.531f, CHO_OFF, POLY_6},
- {"D9",             R16,WS, R16,WS, XM_OFF, 0, -29, 0.528f, 0.437f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.295f,0.382f,0.000f,0.437f,0.307f, 0, VCA_GATE, 0.709f,0.752f,0.768f,0.000f, LFO_SINE, 0.724f,0.067f,0.386f, CHO_I, POLY_6},
- {"D10",            R16,WS, R16,WS, XM_OFF, 7, 4, 0.626f, 0.358f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.094f,0.000f,0.000f,0.591f,0.488f, 0, VCA_GATE, 0.000f,0.311f,0.906f,0.000f, LFO_SINE, 0.669f,0.134f,0.252f, CHO_I, POLY_6},
- {"D11",            R16,WS, R16,WS, XM_SYNC, 6, -44, 1.000f, 0.299f,1.000f, 0, 0, 0, 0, 1,  0.000f,0.382f,0.354f,0.000f,0.461f,0.720f, 0, VCA_GATE, 0.118f,0.079f,1.000f,0.024f, LFO_SINE, 0.717f,0.118f,0.220f, CHO_I, POLY_6},
- {"D12",            R16,WS, R8,WQ, XM_SYNC, -3, -43, 1.000f, 0.386f,0.638f, 0, 0, 0, 0, 1,  0.000f,0.780f,0.000f,0.000f,0.000f,0.488f, 1, VCA_GATE, 0.693f,0.000f,1.000f,0.000f, LFO_SINE, 0.685f,0.138f,0.193f, CHO_I, POLY_6},
- {"D13",            R16,WP, R16,WQ, XM_SYNC, 10, 36, 0.642f, 0.614f,0.138f, 0, 0, 0, 0, 1,  0.000f,0.134f,0.445f,0.000f,0.551f,0.382f, 0, VCA_ENV, 0.000f,0.220f,0.516f,0.000f, LFO_SINE, 0.610f,0.165f,0.567f, CHO_I, POLY_6},
- {"D14",            R16,WS, R8,WS, XM_METAL, 0, -16, 0.500f, 1.000f,0.000f, 1, 0, 0, 0, 0,  0.000f,0.252f,0.807f,0.512f,0.146f,0.929f, 0, VCA_ENV, 0.000f,0.000f,0.980f,0.846f, LFO_RANDOM, 0.756f,0.000f,0.488f, CHO_I, POLY_6},
- {"D15",            R4,WQ, R8,WQ, XM_OFF, 0, -6, 0.516f, 0.823f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.232f,1.000f,0.000f,0.685f,0.504f, 1, VCA_ENV, 0.000f,0.736f,0.000f,0.803f, LFO_SINE, 0.764f,0.189f,0.488f, CHO_I, POLY_6},
- {"D16",            R8,WP, R4,WN, XM_METAL, 1, 19, 1.000f, 0.000f,0.220f, 0, 1, 0, 1, 0,  0.000f,0.000f,0.000f,0.000f,0.606f,1.000f, 0, VCA_ENV, 1.000f,0.000f,0.996f,1.000f, LFO_SINE, 0.909f,0.000f,0.665f, CHO_I, POLY_6},
+ {"C1",             R16,WS, R16,WS, XM_OFF, 0, 2, 0.476f, 0.327f,0.350f, 0, 0, 0, 0, 0,  0.067f,0.535f,0.000f,0.000f,0.087f,0.673f, 0, VCA_ENV, 0.197f,0.287f,0.846f,0.276f, LFO_SINE, 0.787f,0.083f,0.339f, CHO_I, POLY_6, -2.9f},
+ {"C2",             R8,WS, R8,WS, XM_OFF, 0, -8, 0.496f, 0.201f,0.000f, 1, 0, 0, 0, 0,  0.000f,0.606f,0.000f,0.000f,0.067f,0.465f, 0, VCA_ENV, 0.248f,0.244f,0.768f,0.220f, LFO_SINE, 0.819f,0.189f,0.280f, CHO_I, POLY_6, -3.2f},
+ {"C3",             R16,WS, R16,WS, XM_OFF, 0, -17, 0.484f, 0.406f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.244f,1.000f,0.000f,0.098f,0.992f, 0, VCA_GATE, 0.000f,0.000f,0.000f,0.000f, LFO_SINE, 0.717f,0.244f,0.445f, CHO_I, POLY_6, -2.2f},
+ {"C4",             R16,WQ, R4,WQ, XM_SYNC, 0, 7, 0.484f, 0.370f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.331f,0.484f,0.000f,0.138f,0.992f, 0, VCA_GATE, 0.000f,0.000f,0.000f,0.000f, LFO_SINE, 0.583f,0.028f,0.362f, CHO_I, POLY_6, -0.6f},
+ {"C5",             R16,WS, R4,WS, XM_SYNC, 0, -16, 0.752f, 0.476f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.488f,0.000f,0.000f,0.047f,0.516f, 0, VCA_ENV, 0.154f,0.756f,0.791f,0.220f, LFO_SINE, 0.803f,0.165f,0.488f, CHO_I, POLY_6, -8.4f},
+ {"C6",             R16,WS, R16,WS, XM_OFF, 0, -4, 0.000f, 0.476f,0.039f, 0, 0, 0, 0, 0,  0.000f,0.000f,0.000f,0.000f,1.000f,0.413f, 0, VCA_ENV, 0.161f,0.201f,0.618f,0.146f, LFO_SINE, 0.598f,0.130f,0.382f, CHO_OFF, POLY_6, -5.4f},
+ {"C7",             R16,WS, R16,WS, XM_OFF, 0, 16, 0.000f, 0.579f,0.000f, 0, 0, 0, 0, 0,  0.165f,0.000f,0.000f,0.000f,0.571f,0.441f, 0, VCA_ENV, 0.185f,0.268f,0.496f,0.236f, LFO_SINE, 0.591f,0.000f,0.374f, CHO_I, POLY_6, 2.0f},
+ {"C8",             R8,WS, R8,WQ, XM_SYNC, -5, -31, 0.992f, 0.000f,0.516f, 0, 0, 0, 0, 1,  0.587f,0.000f,0.500f,0.248f,0.457f,0.343f, 0, VCA_ENV, 0.000f,0.756f,0.531f,0.122f, LFO_SINE, 0.114f,0.000f,0.996f, CHO_OFF, POLY_6, -2.3f},
+ {"C9",             R8,WS, R8,WQ, XM_SYNC, -9, 38, 1.000f, 0.244f,0.000f, 0, 0, 0, 0, 0,  0.390f,0.421f,0.161f,0.000f,0.110f,0.382f, 0, VCA_ENV, 0.000f,0.453f,0.276f,0.228f, LFO_SINE, 0.819f,0.075f,0.516f, CHO_I, POLY_6, 1.1f},
+ {"C10",            R16,WQ, R16,WQ, XM_SYNC, -10, -21, 1.000f, 0.150f,0.000f, 0, 0, 0, 0, 0,  0.449f,0.248f,0.000f,0.000f,0.508f,0.512f, 0, VCA_ENV, 0.000f,0.717f,0.173f,0.118f, LFO_SINE, 0.563f,0.059f,0.331f, CHO_OFF, POLY_6, 0.6f},
+ {"C11",            R8,WS, R4,WS, XM_OFF, 0, -19, 0.689f, 0.122f,0.000f, 0, 0, 0, 0, 0,  0.929f,1.000f,0.614f,0.000f,0.150f,0.512f, 0, VCA_ENV, 0.000f,0.472f,0.000f,0.094f, LFO_SINE, 0.783f,0.000f,0.854f, CHO_OFF, POLY_6, 4.1f},
+ {"C12",            R8,WQ, R4,WQ, XM_OFF, 7, 4, 0.551f, 0.362f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.161f,0.000f,0.248f,0.311f,0.406f, 0, VCA_ENV, 0.000f,0.669f,0.000f,0.634f, LFO_SINE, 0.496f,0.000f,0.543f, CHO_OFF, POLY_6, -5.3f},
+ {"C13",            R4,WS, R4,WS, XM_METAL, -8, -32, 1.000f, 0.000f,0.000f, 0, 0, 0, 0, 1,  0.000f,0.000f,0.118f,0.000f,0.445f,1.000f, 0, VCA_ENV, 0.000f,0.917f,0.000f,0.732f, LFO_SINE, 0.850f,0.232f,0.453f, CHO_I, POLY_6, -0.8f},
+ {"C14",            R8,WQ, R4,WQ, XM_OFF, 12, 40, 0.949f, 0.559f,0.437f, 0, 0, 0, 0, 0,  0.992f,0.287f,0.000f,0.000f,0.469f,1.000f, 0, VCA_ENV, 0.000f,0.311f,0.000f,0.390f, LFO_SINE, 0.634f,0.244f,0.453f, CHO_OFF, POLY_6, 1.3f},
+ {"C15",            R16,WS, R16,WS, XM_OFF, 12, 7, 0.783f, 0.000f,0.504f, 0, 1, 0, 1, 0,  1.000f,0.610f,0.248f,0.142f,0.087f,0.295f, 0, VCA_ENV, 0.130f,1.000f,0.732f,0.055f, LFO_SINE, 0.031f,0.000f,0.413f, CHO_I, POLY_6, 3.8f},
+ {"C16",            R16,WP, R8,WQ, XM_SYNC, 0, 30, 0.000f, 0.453f,0.500f, 0, 1, 1, 0, 0,  0.461f,0.370f,0.803f,0.000f,0.051f,0.508f, 0, VCA_ENV, 0.165f,0.350f,0.992f,0.000f, LFO_SINE, 0.862f,0.465f,1.000f, CHO_OFF, POLY_6, 0.5f},
+ {"D1",             R8,WS, R8,WS, XM_SYNC, 0, 17, 0.000f, 0.059f,0.000f, 0, 1, 1, 0, 1,  0.000f,0.717f,0.000f,0.035f,0.000f,0.390f, 0, VCA_ENV, 0.287f,0.315f,0.941f,0.173f, LFO_SINE, 0.866f,0.331f,0.248f, CHO_OFF, POLY_6, -5.4f},
+ {"D2",             R4,WS, R4,WQ, XM_SYNC, 0, 8, 0.346f, 0.276f,0.000f, 1, 0, 0, 0, 0,  0.362f,0.339f,0.413f,0.118f,0.150f,0.591f, 0, VCA_ENV, 0.189f,0.457f,0.717f,0.110f, LFO_SINE, 0.657f,0.169f,0.437f, CHO_OFF, POLY_6, -0.8f},
+ {"D3",             R8,WQ, R8,WQ, XM_SYNC, -9, 20, 1.000f, 0.087f,0.000f, 1, 0, 0, 0, 0,  1.000f,0.594f,0.409f,0.000f,0.000f,0.445f, 0, VCA_ENV, 0.157f,0.571f,1.000f,0.118f, LFO_SINE, 0.728f,0.122f,0.453f, CHO_OFF, POLY_6, 3.7f},
+ {"D4",             R4,WQ, R8,WS, XM_OFF, 11, 22, 1.000f, 0.150f,0.039f, 0, 0, 0, 1, 1,  0.504f,0.287f,0.630f,0.047f,0.000f,1.000f, 0, VCA_ENV, 0.173f,0.311f,1.000f,0.118f, LFO_SINE, 0.787f,0.213f,0.528f, CHO_OFF, POLY_6, -2.5f},
+ {"D5",             R8,WS, R8,WS, XM_OFF, -3, 26, 0.406f, 0.366f,0.110f, 0, 0, 0, 0, 1,  0.000f,0.402f,0.000f,0.000f,0.327f,0.925f, 0, VCA_GATE, 0.134f,0.000f,1.000f,0.004f, LFO_SINE, 0.740f,0.130f,0.248f, CHO_I, POLY_6, -4.8f},
+ {"D6",             R16,WS, R16,WS, XM_OFF, 0, -4, 0.441f, 0.469f,0.039f, 0, 0, 0, 0, 0,  0.000f,0.055f,0.488f,0.000f,0.583f,0.413f, 0, VCA_ENV, 0.161f,0.260f,0.524f,0.000f, LFO_SINE, 0.693f,0.173f,0.563f, CHO_I, POLY_6, 2.0f},
+ {"D7",             R16,WP, R16,WQ, XM_SYNC, 0, -2, 1.000f, 0.252f,0.685f, 1, 0, 0, 0, 1,  0.000f,0.575f,0.000f,0.000f,0.630f,0.677f, 0, VCA_GATE, 0.000f,0.610f,0.476f,0.000f, LFO_SINE, 0.630f,0.126f,0.177f, CHO_I, POLY_6, -0.6f},
+ {"D8",             R16,WS, R16,WS, XM_OFF, 0, 17, 0.000f, 0.413f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.000f,0.886f,0.000f,0.791f,0.488f, 0, VCA_GATE, 0.142f,0.177f,0.504f,0.000f, LFO_SINE, 0.681f,0.087f,0.531f, CHO_OFF, POLY_6, -2.2f},
+ {"D9",             R16,WS, R16,WS, XM_OFF, 0, -29, 0.528f, 0.437f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.295f,0.382f,0.000f,0.437f,0.307f, 0, VCA_GATE, 0.709f,0.752f,0.768f,0.000f, LFO_SINE, 0.724f,0.067f,0.386f, CHO_I, POLY_6, 0.3f},
+ {"D10",            R16,WS, R16,WS, XM_OFF, 7, 4, 0.626f, 0.358f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.094f,0.000f,0.000f,0.591f,0.488f, 0, VCA_GATE, 0.000f,0.311f,0.906f,0.000f, LFO_SINE, 0.669f,0.134f,0.252f, CHO_I, POLY_6, -2.8f},
+ {"D11",            R16,WS, R16,WS, XM_SYNC, 6, -44, 1.000f, 0.299f,1.000f, 0, 0, 0, 0, 1,  0.000f,0.382f,0.354f,0.000f,0.461f,0.720f, 0, VCA_GATE, 0.118f,0.079f,1.000f,0.024f, LFO_SINE, 0.717f,0.118f,0.220f, CHO_I, POLY_6, 1.7f},
+ {"D12",            R16,WS, R8,WQ, XM_SYNC, -3, -43, 1.000f, 0.386f,0.638f, 0, 0, 0, 0, 1,  0.000f,0.780f,0.000f,0.000f,0.000f,0.488f, 1, VCA_GATE, 0.693f,0.000f,1.000f,0.000f, LFO_SINE, 0.685f,0.138f,0.193f, CHO_I, POLY_6, -4.9f},
+ {"D13",            R16,WP, R16,WQ, XM_SYNC, 10, 36, 0.642f, 0.614f,0.138f, 0, 0, 0, 0, 1,  0.000f,0.134f,0.445f,0.000f,0.551f,0.382f, 0, VCA_ENV, 0.000f,0.220f,0.516f,0.000f, LFO_SINE, 0.610f,0.165f,0.567f, CHO_I, POLY_6, 2.8f},
+ {"D14",            R16,WS, R8,WS, XM_METAL, 0, -16, 0.500f, 1.000f,0.000f, 1, 0, 0, 0, 0,  0.000f,0.252f,0.807f,0.512f,0.146f,0.929f, 0, VCA_ENV, 0.000f,0.000f,0.980f,0.846f, LFO_RANDOM, 0.756f,0.000f,0.488f, CHO_I, POLY_6, -1.0f},
+ {"D15",            R4,WQ, R8,WQ, XM_OFF, 0, -6, 0.516f, 0.823f,0.000f, 0, 0, 0, 0, 0,  0.000f,0.232f,1.000f,0.000f,0.685f,0.504f, 1, VCA_ENV, 0.000f,0.736f,0.000f,0.803f, LFO_SINE, 0.764f,0.189f,0.488f, CHO_I, POLY_6, 13.1f},
+ {"D16",            R8,WP, R4,WN, XM_METAL, 1, 19, 1.000f, 0.000f,0.220f, 0, 1, 0, 1, 0,  0.000f,0.000f,0.000f,0.000f,0.606f,1.000f, 0, VCA_ENV, 1.000f,0.000f,0.996f,1.000f, LFO_SINE, 0.909f,0.000f,0.665f, CHO_I, POLY_6, 6.2f},
  /* ── JX-move originals ── */
- {"Init",           R8, WS, R8, WS, XM_OFF,   0,   0,  .50f,0.000f,0.000f,   0, 0, 0, 0, 0,0.000f,0.408f,0.088f,0.336f,0.335f,0.566f, 0, VCA_ENV,0.003f,0.146f,.80f,0.185f, LFO_SINE, 0.000f,0.000f, 0.381f, CHO_I,  POLY_6},
+ {"Init",           R8, WS, R8, WS, XM_OFF,   0,   0,  .50f,0.000f,0.000f,   0, 0, 0, 0, 0,0.000f,0.408f,0.088f,0.336f,0.335f,0.566f, 0, VCA_ENV,0.003f,0.146f,.80f,0.185f, LFO_SINE, 0.000f,0.000f, 0.381f, CHO_I,  POLY_6, -2.2f},
  /* pads & strings */
- {"JX Strings",     R8, WS, R8, WS, XM_OFF,   0,   7,  .50f,0.249f,0.000f,   0, 1, 0, 1, 0,0.074f,0.408f,0.044f,0.000f,0.126f,0.566f, 0, VCA_ENV,0.193f,0.297f,.85f,0.588f, LFO_SINE, 0.090f,0.135f,0.262f, CHO_I,  POLY_6},
- {"Silk Pad",       R8, WS, R4, WQ, XM_OFF,   0,   5,  .35f,0.000f,0.000f,   0, 0, 0, 0, 0,0.000f,0.365f,0.131f,0.400f,0.168f,0.566f, 0, VCA_ENV,0.328f,0.376f,.80f,0.760f, LFO_SINE, 0.031f,0.000f, 0.369f, CHO_II, POLY_6},
- {"Glass Pad",      R8, WP, R4, WS, XM_OFF,   0,   4,  .50f,0.000f,0.000f,   0, 0, 0, 0, 0,0.105f,0.449f,0.219f,0.000f,0.084f,0.566f, 0, VCA_ENV,0.255f,0.297f,.80f,0.760f, LFO_SINE, 0.045f,0.000f, 0.627f, CHO_I,  POLY_6},
- {"Warm Choir",     R8, WQ, R8, WQ, XM_OFF,   0,  -8,  .50f,0.225f,0.000f,   0, 1, 0, 1, 0,0.082f,0.324f,0.175f,0.000f,0.084f,0.566f, 0, VCA_ENV,0.410f,0.297f,.90f,0.668f, LFO_SINE, 0.090f,0.202f,0.320f, CHO_II, POLY_6},
- {"Slow Sweep",     R8, WS, R8, WS, XM_OFF,   0,   6,  .50f,0.000f,0.000f,   0, 0, 0, 0, 0,0.000f,0.198f,0.394f,0.000f,0.377f,0.566f, 0, VCA_ENV,0.695f,0.604f,.40f,0.864f, LFO_SINE, 0.045f,0.000f, 0.640f, CHO_I,  POLY_6},
- {"Space Drift",    R8, WQ, R4, WS, XM_OFF,   0,   9,  .45f,0.451f,0.000f,   0, 1, 0, 0, 0,0.122f,0.365f,0.263f,0.507f,0.084f,0.566f, 0, VCA_ENV,0.798f,0.476f,.80f,0.933f, LFO_SINE, 0.021f,0.091f,0.609f, CHO_II, POLY_6},
+ {"JX Strings",     R8, WS, R8, WS, XM_OFF,   0,   7,  .50f,0.249f,0.000f,   0, 1, 0, 1, 0,0.074f,0.408f,0.044f,0.000f,0.126f,0.566f, 0, VCA_ENV,0.193f,0.297f,.85f,0.588f, LFO_SINE, 0.090f,0.135f,0.262f, CHO_I,  POLY_6, -1.6f},
+ {"Silk Pad",       R8, WS, R4, WQ, XM_OFF,   0,   5,  .35f,0.000f,0.000f,   0, 0, 0, 0, 0,0.000f,0.365f,0.131f,0.400f,0.168f,0.566f, 0, VCA_ENV,0.328f,0.376f,.80f,0.760f, LFO_SINE, 0.031f,0.000f, 0.369f, CHO_II, POLY_6, -3.2f},
+ {"Glass Pad",      R8, WP, R4, WS, XM_OFF,   0,   4,  .50f,0.000f,0.000f,   0, 0, 0, 0, 0,0.105f,0.449f,0.219f,0.000f,0.084f,0.566f, 0, VCA_ENV,0.255f,0.297f,.80f,0.760f, LFO_SINE, 0.045f,0.000f, 0.627f, CHO_I,  POLY_6, -2.5f},
+ {"Warm Choir",     R8, WQ, R8, WQ, XM_OFF,   0,  -8,  .50f,0.225f,0.000f,   0, 1, 0, 1, 0,0.082f,0.324f,0.175f,0.000f,0.084f,0.566f, 0, VCA_ENV,0.410f,0.297f,.90f,0.668f, LFO_SINE, 0.090f,0.202f,0.320f, CHO_II, POLY_6, -2.7f},
+ {"Slow Sweep",     R8, WS, R8, WS, XM_OFF,   0,   6,  .50f,0.000f,0.000f,   0, 0, 0, 0, 0,0.000f,0.198f,0.394f,0.000f,0.377f,0.566f, 0, VCA_ENV,0.695f,0.604f,.40f,0.864f, LFO_SINE, 0.045f,0.000f, 0.640f, CHO_I,  POLY_6, -3.1f},
+ {"Space Drift",    R8, WQ, R4, WS, XM_OFF,   0,   9,  .45f,0.451f,0.000f,   0, 1, 0, 0, 0,0.122f,0.365f,0.263f,0.507f,0.084f,0.566f, 0, VCA_ENV,0.798f,0.476f,.80f,0.933f, LFO_SINE, 0.021f,0.091f,0.609f, CHO_II, POLY_6, -4.4f},
  /* brass */
- {"Poly Brass",     R8, WS, R8, WS, XM_OFF,   0,   6,  .50f,0.000f,0.000f,   0, 0, 0, 0, 0,0.000f,0.265f,0.088f,0.000f,0.335f,0.755f, 0, VCA_ENV,0.142f,0.234f,.70f,0.272f, LFO_SINE, 0.090f,0.135f,0.385f, CHO_I,  POLY_6},
- {"Soft Horns",     R8, WS, R8, WP, XM_OFF,   0,   4,  .40f,0.000f,0.000f,   0, 0, 0, 0, 0,0.000f,0.232f,0.070f,0.000f,0.293f,0.755f, 0, VCA_ENV,0.229f,0.297f,.75f,0.309f, LFO_SINE, 0.090f,0.135f,0.463f, CHO_I,  POLY_6},
- {"Brass Stab",     R8, WS, R8, WS, XM_OFF,   0,   5,  .50f,0.000f,0.000f,   0, 0, 0, 0, 0,0.000f,0.207f,0.131f,0.000f,0.461f,0.755f, 0, VCA_ENV,0.015f,0.234f,.35f,0.239f, LFO_SINE, 0.090f,0.000f, 0.710f, CHO_I,  POLY_6},
+ {"Poly Brass",     R8, WS, R8, WS, XM_OFF,   0,   6,  .50f,0.000f,0.000f,   0, 0, 0, 0, 0,0.000f,0.265f,0.088f,0.000f,0.335f,0.755f, 0, VCA_ENV,0.142f,0.234f,.70f,0.272f, LFO_SINE, 0.090f,0.135f,0.385f, CHO_I,  POLY_6, -2.6f},
+ {"Soft Horns",     R8, WS, R8, WP, XM_OFF,   0,   4,  .40f,0.000f,0.000f,   0, 0, 0, 0, 0,0.000f,0.232f,0.070f,0.000f,0.293f,0.755f, 0, VCA_ENV,0.229f,0.297f,.75f,0.309f, LFO_SINE, 0.090f,0.135f,0.463f, CHO_I,  POLY_6, -1.4f},
+ {"Brass Stab",     R8, WS, R8, WS, XM_OFF,   0,   5,  .50f,0.000f,0.000f,   0, 0, 0, 0, 0,0.000f,0.207f,0.131f,0.000f,0.461f,0.755f, 0, VCA_ENV,0.015f,0.234f,.35f,0.239f, LFO_SINE, 0.090f,0.000f, 0.710f, CHO_I,  POLY_6, -0.2f},
  /* keys */
- {"JX Piano",       R8, WP, R4, WQ, XM_OFF,   0,   3,  .45f,0.000f,0.000f,   0, 0, 0, 0, 0,0.074f,0.256f,0.088f,0.000f,0.419f,0.943f, 0, VCA_ENV,0.000f, 0.454f, 0,0.400f, LFO_SINE, 0.045f,0.000f, 0.453f, CHO_I,  POLY_6},
- {"Poly Clav",      R8, WP, R8, WQ, XM_OFF,   0,   3,  .35f,0.000f,0.000f,   0, 0, 0, 0, 0,0.144f,0.340f,0.263f,0.000f,0.335f,0.943f, 0, VCA_ENV,0.000f, 0.297f,.10f,0.210f, LFO_SINE, 0.045f,0.000f, 0.942f, CHO_OFF,POLY_6},
- {"Organ",          R8, WQ, R4, WQ, XM_OFF,   0,   0,  .50f,0.225f,0.000f,   0, 1, 0, 1, 0,0.000f,0.616f,0.000f,0.000f,0.000f,0.566f, 0, VCA_GATE,0.000f,0.072f,   1,0.143f, LFO_SINE, 0.176f,0.000f, 0.208f, CHO_II, POLY_6},
- {"Harpsi",         R4, WS, R8, WP, XM_OFF,   0,   0,  .50f,0.000f,0.000f,   0, 0, 0, 0, 0,0.122f,0.382f,0.175f,0.000f,0.251f,0.943f, 0, VCA_ENV,0.000f, 0.334f, 0,0.352f, LFO_SINE, 0.045f,0.000f, 0.729f, CHO_I,  POLY_6},
- {"Bell Keys",      R8, WQ, R4, WS, XM_METAL, 7,   0,  .55f,0.000f,0.000f,   0, 0, 0, 0, 0,0.074f,0.499f,0.088f,0.000f,0.168f,0.755f, 0, VCA_ENV,0.000f, 0.476f, 0,0.588f, LFO_SINE, 0.045f,0.000f, 0.337f, CHO_I,  POLY_6},
+ {"JX Piano",       R8, WP, R4, WQ, XM_OFF,   0,   3,  .45f,0.000f,0.000f,   0, 0, 0, 0, 0,0.074f,0.256f,0.088f,0.000f,0.419f,0.943f, 0, VCA_ENV,0.000f, 0.454f, 0,0.400f, LFO_SINE, 0.045f,0.000f, 0.453f, CHO_I,  POLY_6, -0.5f},
+ {"Poly Clav",      R8, WP, R8, WQ, XM_OFF,   0,   3,  .35f,0.000f,0.000f,   0, 0, 0, 0, 0,0.144f,0.340f,0.263f,0.000f,0.335f,0.943f, 0, VCA_ENV,0.000f, 0.297f,.10f,0.210f, LFO_SINE, 0.045f,0.000f, 0.942f, CHO_OFF,POLY_6, 1.9f},
+ {"Organ",          R8, WQ, R4, WQ, XM_OFF,   0,   0,  .50f,0.225f,0.000f,   0, 1, 0, 1, 0,0.000f,0.616f,0.000f,0.000f,0.000f,0.566f, 0, VCA_GATE,0.000f,0.072f,   1,0.143f, LFO_SINE, 0.176f,0.000f, 0.208f, CHO_II, POLY_6, -2.0f},
+ {"Harpsi",         R4, WS, R8, WP, XM_OFF,   0,   0,  .50f,0.000f,0.000f,   0, 0, 0, 0, 0,0.122f,0.382f,0.175f,0.000f,0.251f,0.943f, 0, VCA_ENV,0.000f, 0.334f, 0,0.352f, LFO_SINE, 0.045f,0.000f, 0.729f, CHO_I,  POLY_6, 1.5f},
+ {"Bell Keys",      R8, WQ, R4, WS, XM_METAL, 7,   0,  .55f,0.000f,0.000f,   0, 0, 0, 0, 0,0.074f,0.499f,0.088f,0.000f,0.168f,0.755f, 0, VCA_ENV,0.000f, 0.476f, 0,0.588f, LFO_SINE, 0.045f,0.000f, 0.337f, CHO_I,  POLY_6, -0.9f},
  /* bass */
- {"Poly Bass",      R16,WS, R16,WQ, XM_OFF,   0,  -4,  .50f,0.000f,0.000f,   0, 0, 0, 0, 0,0.000f,0.181f,0.219f,0.000f,0.377f,0.943f, 0, VCA_ENV,0.000f, 0.263f,.30f,0.185f, LFO_SINE, 0.045f,0.000f, 0.672f, CHO_OFF,POLY_MONO},
- {"Fat Unison",     R16,WS, R8, WS, XM_OFF,   0,   8,  .50f,0.000f,0.000f,   0, 0, 0, 0, 0,0.000f,0.215f,0.175f,0.000f,0.335f,0.943f, 0, VCA_ENV,0.000f, 0.297f,.50f,0.210f, LFO_SINE, 0.045f,0.000f, 0.451f, CHO_OFF,POLY_UNISON},
- {"Pluck Bass",     R16,WQ, R16,WP, XM_OFF,   0,   0,  .25f,0.000f,0.000f,   0, 0, 0, 0, 0,0.000f,0.181f,0.350f,0.000f,0.461f,0.943f, 0, VCA_ENV,0.000f, 0.208f, 0,0.210f, LFO_SINE, 0.045f,0.000f, 1.000f, CHO_OFF,POLY_MONO},
- {"Sub Square",     R16,WQ, R8, WQ, XM_OFF,   0,   0,  .30f,0.000f,0.000f,   0, 0, 0, 0, 0,0.000f,0.181f,0.044f,0.000f,0.168f,0.943f, 0, VCA_ENV,0.000f, 0.234f,.80f,0.163f, LFO_SINE, 0.045f,0.000f, 0.357f, CHO_OFF,POLY_MONO},
- {"Sync Bass",      R16,WS, R16,WS, XM_SYNC,  5,   0,  .60f,0.000f,0.160f, 0, 0, 0, 0, 1,0.000f,0.256f,0.175f,0.000f,0.251f,0.943f, 0, VCA_ENV,0.000f, 0.234f,.40f,0.185f, LFO_SINE, 0.045f,0.000f, 0.593f, CHO_OFF,POLY_MONO},
+ {"Poly Bass",      R16,WS, R16,WQ, XM_OFF,   0,  -4,  .50f,0.000f,0.000f,   0, 0, 0, 0, 0,0.000f,0.181f,0.219f,0.000f,0.377f,0.943f, 0, VCA_ENV,0.000f, 0.263f,.30f,0.185f, LFO_SINE, 0.045f,0.000f, 0.672f, CHO_OFF,POLY_MONO, -0.9f},
+ {"Fat Unison",     R16,WS, R8, WS, XM_OFF,   0,   8,  .50f,0.000f,0.000f,   0, 0, 0, 0, 0,0.000f,0.215f,0.175f,0.000f,0.335f,0.943f, 0, VCA_ENV,0.000f, 0.297f,.50f,0.210f, LFO_SINE, 0.045f,0.000f, 0.451f, CHO_OFF,POLY_UNISON, -4.2f},
+ {"Pluck Bass",     R16,WQ, R16,WP, XM_OFF,   0,   0,  .25f,0.000f,0.000f,   0, 0, 0, 0, 0,0.000f,0.181f,0.350f,0.000f,0.461f,0.943f, 0, VCA_ENV,0.000f, 0.208f, 0,0.210f, LFO_SINE, 0.045f,0.000f, 1.000f, CHO_OFF,POLY_MONO, 3.3f},
+ {"Sub Square",     R16,WQ, R8, WQ, XM_OFF,   0,   0,  .30f,0.000f,0.000f,   0, 0, 0, 0, 0,0.000f,0.181f,0.044f,0.000f,0.168f,0.943f, 0, VCA_ENV,0.000f, 0.234f,.80f,0.163f, LFO_SINE, 0.045f,0.000f, 0.357f, CHO_OFF,POLY_MONO, -4.0f},
+ {"Sync Bass",      R16,WS, R16,WS, XM_SYNC,  5,   0,  .60f,0.000f,0.160f, 0, 0, 0, 0, 1,0.000f,0.256f,0.175f,0.000f,0.251f,0.943f, 0, VCA_ENV,0.000f, 0.234f,.40f,0.185f, LFO_SINE, 0.045f,0.000f, 0.593f, CHO_OFF,POLY_MONO, -2.2f},
  /* leads */
- {"Sync Lead",      R8, WS, R8, WS, XM_SYNC,  7,   0,  .70f,0.270f,0.250f, 0, 1, 0, 1, 1,0.000f,0.499f,0.175f,0.000f,0.168f,0.755f, 0, VCA_ENV,0.003f,0.263f,.70f,0.210f, LFO_SINE, 0.126f,0.165f,0.404f, CHO_I,  POLY_MONO},
- {"Unison Lead",    R8, WS, R8, WS, XM_OFF,   0,  10,  .50f,0.225f,0.000f,   0, 1, 0, 1, 0,0.000f,0.416f,0.219f,0.000f,0.251f,0.755f, 0, VCA_ENV,0.004f,0.234f,.80f,0.210f, LFO_SINE, 0.126f,0.135f,0.288f, CHO_OFF,POLY_UNISON},
- {"Square Lead",    R8, WQ, R4, WQ, XM_OFF,   0,   4,  .30f,0.270f,0.000f,   0, 1, 0, 1, 0,0.000f,0.374f,0.263f,0.000f,0.209f,0.755f, 0, VCA_ENV,0.003f,0.234f,.80f,0.210f, LFO_SINE, 0.126f,0.135f,0.454f, CHO_I,  POLY_MONO},
- {"Metal Lead",     R8, WQ, R8, WS, XM_METAL, 3,   0,  .60f,0.225f,0.000f,   0, 1, 0, 1, 0,0.000f,0.416f,0.263f,0.000f,0.251f,0.755f, 0, VCA_ENV,0.003f,0.263f,.75f,0.210f, LFO_SINE, 0.126f,0.165f,0.477f, CHO_I,  POLY_MONO},
- {"Whistle",        R4, WQ, R4, WQ, XM_OFF,   0,   0,  0, 0.270f,0.000f,   0, 1, 0, 0, 0,0.000f,0.399f,0.613f,0.000f,0.084f,0.943f, 0, VCA_ENV,0.034f,0.234f,.90f,0.239f, LFO_SINE, 0.126f,0.135f,0.507f, CHO_I,  POLY_MONO},
+ {"Sync Lead",      R8, WS, R8, WS, XM_SYNC,  7,   0,  .70f,0.270f,0.250f, 0, 1, 0, 1, 1,0.000f,0.499f,0.175f,0.000f,0.168f,0.755f, 0, VCA_ENV,0.003f,0.263f,.70f,0.210f, LFO_SINE, 0.126f,0.165f,0.404f, CHO_I,  POLY_MONO, -4.7f},
+ {"Unison Lead",    R8, WS, R8, WS, XM_OFF,   0,  10,  .50f,0.225f,0.000f,   0, 1, 0, 1, 0,0.000f,0.416f,0.219f,0.000f,0.251f,0.755f, 0, VCA_ENV,0.004f,0.234f,.80f,0.210f, LFO_SINE, 0.126f,0.135f,0.288f, CHO_OFF,POLY_UNISON, -3.8f},
+ {"Square Lead",    R8, WQ, R4, WQ, XM_OFF,   0,   4,  .30f,0.270f,0.000f,   0, 1, 0, 1, 0,0.000f,0.374f,0.263f,0.000f,0.209f,0.755f, 0, VCA_ENV,0.003f,0.234f,.80f,0.210f, LFO_SINE, 0.126f,0.135f,0.454f, CHO_I,  POLY_MONO, -3.7f},
+ {"Metal Lead",     R8, WQ, R8, WS, XM_METAL, 3,   0,  .60f,0.225f,0.000f,   0, 1, 0, 1, 0,0.000f,0.416f,0.263f,0.000f,0.251f,0.755f, 0, VCA_ENV,0.003f,0.263f,.75f,0.210f, LFO_SINE, 0.126f,0.165f,0.477f, CHO_I,  POLY_MONO, -4.3f},
+ {"Whistle",        R4, WQ, R4, WQ, XM_OFF,   0,   0,  0, 0.270f,0.000f,   0, 1, 0, 0, 0,0.000f,0.399f,0.613f,0.000f,0.084f,0.943f, 0, VCA_ENV,0.034f,0.234f,.90f,0.239f, LFO_SINE, 0.126f,0.135f,0.507f, CHO_I,  POLY_MONO, -4.7f},
  /* sync / metal */
- {"Metal Bells",    R8, WQ, R4, WS, XM_METAL, 0,  13,  .60f,0.000f,0.000f,   0, 0, 0, 0, 0,0.082f,0.542f,0.088f,0.000f,0.084f,0.755f, 0, VCA_ENV,0.000f, 0.536f, 0,0.760f, LFO_SINE, 0.045f,0.000f, 0.308f, CHO_II, POLY_6},
- {"Clang",          R16,WP, R8, WS, XM_METAL, 6,   0,  .60f,0.000f,0.000f,   0, 0, 0, 0, 0,0.000f,0.458f,0.306f,0.000f,0.251f,0.755f, 0, VCA_ENV,0.000f, 0.376f,.20f,0.455f, LFO_SINE, 0.045f,0.000f, 0.584f, CHO_I,  POLY_6},
- {"Sync Rise",      R8, WS, R8, WS, XM_SYNC,  0,   0,  .70f,0.000f,0.250f, 0, 0, 0, 0, 1,0.000f,0.408f,0.175f,0.000f,0.168f,0.566f, 0, VCA_ENV,0.071f,0.604f,.30f,0.455f, LFO_SINE, 0.045f,0.000f, 0.365f, CHO_I,  POLY_6},
- {"Laser",          R8, WS, R8, WS, XM_SYNC,  0,   0,  .80f,0.000f,0.490f, 0, 0, 0, 0, 1,0.000f,0.616f,0.175f,0.000f,0.084f,0.566f, 0, VCA_ENV,0.000f, 0.208f, 0,0.210f, LFO_SINE, 0.045f,0.000f, 0.833f, CHO_I,  POLY_MONO},
+ {"Metal Bells",    R8, WQ, R4, WS, XM_METAL, 0,  13,  .60f,0.000f,0.000f,   0, 0, 0, 0, 0,0.082f,0.542f,0.088f,0.000f,0.084f,0.755f, 0, VCA_ENV,0.000f, 0.536f, 0,0.760f, LFO_SINE, 0.045f,0.000f, 0.308f, CHO_II, POLY_6, -1.4f},
+ {"Clang",          R16,WP, R8, WS, XM_METAL, 6,   0,  .60f,0.000f,0.000f,   0, 0, 0, 0, 0,0.000f,0.458f,0.306f,0.000f,0.251f,0.755f, 0, VCA_ENV,0.000f, 0.376f,.20f,0.455f, LFO_SINE, 0.045f,0.000f, 0.584f, CHO_I,  POLY_6, 1.5f},
+ {"Sync Rise",      R8, WS, R8, WS, XM_SYNC,  0,   0,  .70f,0.000f,0.250f, 0, 0, 0, 0, 1,0.000f,0.408f,0.175f,0.000f,0.168f,0.566f, 0, VCA_ENV,0.071f,0.604f,.30f,0.455f, LFO_SINE, 0.045f,0.000f, 0.365f, CHO_I,  POLY_6, -1.9f},
+ {"Laser",          R8, WS, R8, WS, XM_SYNC,  0,   0,  .80f,0.000f,0.490f, 0, 0, 0, 0, 1,0.000f,0.616f,0.175f,0.000f,0.084f,0.566f, 0, VCA_ENV,0.000f, 0.208f, 0,0.210f, LFO_SINE, 0.045f,0.000f, 0.833f, CHO_I,  POLY_MONO, -1.1f},
  /* fx */
- {"Noise Wind",     R8, WS, R8, WN, XM_OFF,   0,   0,  1.0f,0.000f,0.000f,   0, 0, 0, 0, 0,0.000f,0.483f,0.525f,0.982f,0.000f,0.000f, 0, VCA_ENV,0.595f,0.476f,.80f,0.760f, LFO_SINE, 0.014f,0.000f, 1.000f, CHO_II, POLY_6},
- {"Random Bleeps",  R4, WQ, R4, WQ, XM_OFF,   0,   0,  0, 1.000f,0.000f,   0, 1, 0, 0, 0,0.000f,0.416f,0.263f,0.000f,0.168f,0.755f, 0, VCA_ENV,0.000f, 0.146f,.60f,0.163f, LFO_RANDOM,0.176f,0.000f, 0.517f, CHO_I,  POLY_6},
- {"Wobble",         R8, WS, R8, WS, XM_OFF,   0,   5,  .50f,0.000f,0.000f,   0, 0, 0, 0, 0,0.000f,0.207f,0.438f,0.982f,0.000f,0.755f, 0, VCA_ENV,0.000f, 0.234f,.90f,0.210f, LFO_SINE, 0.126f,0.000f, 0.449f, CHO_OFF,POLY_MONO},
- {"Siren",          R8, WS, R8, WQ, XM_OFF,   0,   0,  .50f,1.000f,0.000f,   0, 1, 0, 1, 0,0.000f,0.458f,0.263f,0.000f,0.084f,0.755f, 0, VCA_ENV,0.004f,0.234f,.90f,0.272f, LFO_SINE, 0.031f,0.000f, 0.435f, CHO_I,  POLY_MONO},
+ {"Noise Wind",     R8, WS, R8, WN, XM_OFF,   0,   0,  1.0f,0.000f,0.000f,   0, 0, 0, 0, 0,0.000f,0.483f,0.525f,0.982f,0.000f,0.000f, 0, VCA_ENV,0.595f,0.476f,.80f,0.760f, LFO_SINE, 0.014f,0.000f, 1.000f, CHO_II, POLY_6, 5.8f},
+ {"Random Bleeps",  R4, WQ, R4, WQ, XM_OFF,   0,   0,  0, 1.000f,0.000f,   0, 1, 0, 0, 0,0.000f,0.416f,0.263f,0.000f,0.168f,0.755f, 0, VCA_ENV,0.000f, 0.146f,.60f,0.163f, LFO_RANDOM,0.176f,0.000f, 0.517f, CHO_I,  POLY_6, -3.6f},
+ {"Wobble",         R8, WS, R8, WS, XM_OFF,   0,   5,  .50f,0.000f,0.000f,   0, 0, 0, 0, 0,0.000f,0.207f,0.438f,0.982f,0.000f,0.755f, 0, VCA_ENV,0.000f, 0.234f,.90f,0.210f, LFO_SINE, 0.126f,0.000f, 0.449f, CHO_OFF,POLY_MONO, -3.8f},
+ {"Siren",          R8, WS, R8, WQ, XM_OFF,   0,   0,  .50f,1.000f,0.000f,   0, 1, 0, 1, 0,0.000f,0.458f,0.263f,0.000f,0.084f,0.755f, 0, VCA_ENV,0.004f,0.234f,.90f,0.272f, LFO_SINE, 0.031f,0.000f, 0.435f, CHO_I,  POLY_MONO, -1.2f},
 };
 #define PRESET_COUNT ((int)(sizeof(PRESETS) / sizeof(PRESETS[0])))
 
@@ -1176,7 +1179,7 @@ static void apply_preset(synth_t *s, int idx) {
     s->env_pol = p->ePol; s->vca_mode = p->vca;
     s->attack = p->a; s->decay = p->d; s->sustain = p->su; s->release = p->re;
     s->lfo_wave = p->lw; s->lfo_rate = p->lrate; s->lfo_delay = p->ldel;
-    s->vca_level = p->lvl; s->chorus = p->cho;
+    s->vca_level = p->lvl; s->chorus = p->cho; s->trim = p->trim;
     set_poly(s, p->poly);
     s->preset = idx;
 }
@@ -1343,6 +1346,7 @@ static void set_param(void *instance, const char *key, const char *val) {
             snprintf(v2, sizeof v2, "%.6f", x * PANEL_SCALE);
             set_param(s, k, v2);
         }
+        s->trim = st_get(val, "trim", v, sizeof v) ? clampf(atof(v), -24, 24) : 0.0f;   /* sets from before the trim keep their level */
         return;
     }
 
@@ -1432,7 +1436,7 @@ static int get_param(void *instance, const char *key, char *buf, int buf_len) {
 
     /* state save */
     if (strcmp(key, "state") == 0) {
-        int n = snprintf(buf, buf_len, "{\"panel\":\"10\",\"law\":\"2\"");   /* 0..10 scale, measured knob laws */
+        int n = snprintf(buf, buf_len, "{\"panel\":\"10\",\"law\":\"2\",\"trim\":\"%.2f\"", s->trim);   /* 0..10 scale, measured knob laws */
         for (int i = 0; i < NUM_STATE_KEYS; i++) {
             char v[64];
             int vl = get_param(s, STATE_KEYS[i], v, sizeof v);
