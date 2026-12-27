@@ -82,6 +82,17 @@ static void envs(void) {
     synth_t *s = mk(); A->set_param(s,"lfo_rate","5"); A->set_param(s,"lfo_pitch","8"); A->set_param(s,"fm_lfo1","On"); non(s,60); run(s,SR,0); double lo = 1e9, hi = 0; for (int q = 0; q < 400; q++) { run(s,128,0); double f = s->v[0].k_f1; if (f<lo) lo=f; if (f>hi) hi=f; }
     check("LFO Depth 8, semitones peak to peak", 12*log2(hi/lo), 3.03, .15); A->destroy_instance(s);
 }
+static double kink(int a, int b) { double m = 0; for (int i = a; i < b; i++) { double d = fabs(buf[0][i+3] - 3*buf[0][i+2] + 3*buf[0][i+1] - buf[0][i]); if (d > m) m = d; } return m; }   /* a click on a dark sound */
+static void switches(void) {
+    enum { W = 69*128 };                         /* whole blocks: the two halves must join */
+    puts("-- switches and waking");
+    const char *k[4][3] = {{"chorus","I","II"},{"chorus","II","I"},{"chorus","I","Off"},{"poly","Unison","Mono"}};
+    for (int i = 0; i < 4; i++) { double worst = -200; for (int r = 0; r < 4; r++) { synth_t *s = mk(); reseed(s, r); A->set_param(s,"cutoff","3"); A->set_param(s,k[i][0],k[i][1]); non(s,48); run(s,SR/2 + 700*r,0); run(s,W,1);
+            double e[3]; for (int j = 0; j < 3; j++) e[j] = buf[0][W-3+j]; A->set_param(s,k[i][0],k[i][2]); run(s,W,1); memmove(buf[0]+3,buf[0],W*sizeof(double)); memcpy(buf[0],e,sizeof e); double w = db(kink(0,W)); if (w > worst) worst = w; A->destroy_instance(s); }
+        char v[64]; snprintf(v,64,"%s %s to %s: click, dB full scale",k[i][0],k[i][1],k[i][2]); check(v, worst, -90, 30);   /* the corner of a 10 ms fade over 5.5 dB is -63 */ }
+    synth_t *s = A->create_instance(0,0); A->set_param(s,"preset","A13 Chime"); non(s,60); run(s,SR/4,0); nof(s,60); int n = 0; while (s->idle_n <= IDLE_SAMPLES && n++ < 60) run(s,SR,0); run(s,1280,0); check("falls asleep, s", n, 30, 30);
+    A->set_param(s,"preset","C5"); run(s,1280,0); non(s,60); run(s,128,0); check("first note after a patch change: cutoff already there", s->sm.cutoff, s->cutoff, .001); check("  and DCO-2 fine", s->sm.fine2, s->fine2, .05); check("  and the level", s->sm.volume, s->volume * pow(10, s->trim/20), .002); A->destroy_instance(s);
+}
 static void robust(void) {
     puts("-- robustness"); { int k = 0; for (int p = 0; p < PRESET_COUNT; p++) { const preset_t *q = &PRESETS[p]; const float x[] = {q->mix,q->lfoP,q->envP,q->hpf,q->cut,q->res,q->lfoM,q->envM,q->kf,q->a,q->d,q->su,q->re,q->lrate,q->ldel,q->lvl};
         int z = q->r1 < 0 || q->r1 > 2 || q->r2 < 0 || q->r2 > 2 || q->w1 < 0 || q->w1 > 2 || q->w2 < 0 || q->w2 > 3 || q->xm < 0 || q->xm > 2 || fabsf(q->tune2) > 12 || fabsf(q->fine2) > 50; for (unsigned i = 0; i < sizeof x / sizeof *x; i++) z |= x[i] < 0 || x[i] > 1;
@@ -133,5 +144,5 @@ int main(int c, char **v) {
             A->destroy_instance(s); } printf("%s|%.4f|%.3f|%.3f\n", PRESETS[p].name, st, pk, PRESETS[p].lvl); }
         return 0;
     }
-    waves(); filter(); envs(); robust(); cpu(); printf("%s\n", fails ? "FAILED" : "all checks passed"); return fails != 0;
+    waves(); filter(); envs(); switches(); robust(); cpu(); printf("%s\n", fails ? "FAILED" : "all checks passed"); return fails != 0;
 }

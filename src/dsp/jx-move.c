@@ -327,6 +327,7 @@ typedef struct {
         float cutoff, resonance, env_mod, lfo_mod, key_follow, hp_g;
         float src_mix, vca_level, volume, sustain;
         float lfo_pitch, env_pitch, tune2, fine2, master_tune;
+        float gain, cho_dry, cho_wet, cho_c[2], cho_a[2];   /* key assign and chorus switches */
     } sm;
     float mix_g1, mix_g2;       /* DCO-1 / DCO-2 gains through TR106 / TR105 */
     int   sm_ready;             /* 0 until the first block snaps sm to the knobs */
@@ -743,6 +744,7 @@ static void render_block(void *instance, int16_t *out_lr, int frames) {
         if (s->idle_n > IDLE_SAMPLES) { memset(out_lr, 0, sizeof(int16_t) * 2 * frames); return; }
         s->idle_n += frames;
     } else {
+        if (s->idle_n > IDLE_SAMPLES) s->sm_ready = 0;   /* asleep, the smoothers stood still: start at the knobs */
         s->idle_n = 0;
     }
 
@@ -755,16 +757,6 @@ static void render_block(void *instance, int16_t *out_lr, int frames) {
     const float lfo_delay_s = lfo_delay_time(s->lfo_delay);
     const float oct = (s->octave - 2) * 12.0f;
     const float drift_st = s->drift * 0.06f;                               /* ≤ ±6 cents */
-    /* knob targets for the smoothers */
-    const float hp_g_t = 1.0f - expf(-TWO_PI * fmaxf(HPF_MIN, HPF_HZ * s->hpf - HPF_OFFS) / SAMPLE_RATE);
-    if (!s->sm_ready) {                    /* first block: start AT the knobs, no glide */
-        s->sm.cutoff = s->cutoff; s->sm.resonance = s->resonance; s->sm.env_mod = s->env_mod;
-        s->sm.lfo_mod = s->lfo_mod; s->sm.key_follow = s->key_follow; s->sm.hp_g = hp_g_t;
-        s->sm.src_mix = s->src_mix; s->sm.vca_level = s->vca_level; s->sm.volume = s->volume * trim_g;
-        s->sm.sustain = s->sustain; s->sm.lfo_pitch = s->lfo_pitch; s->sm.env_pitch = s->env_pitch;
-        s->sm.tune2 = s->tune2; s->sm.fine2 = s->fine2; s->sm.master_tune = s->master_tune;
-        s->sm_ready = 1;
-    }
     /* Mono can't stack, so it is lifted to sit with played chords; Unison stacks
      * six voices on one note, so it is pulled down. */
     const float mode_gain = (s->poly == POLY_MONO) ? 1.6f : (s->poly == POLY_UNISON) ? 0.85f : 1.0f;
@@ -779,6 +771,20 @@ static void render_block(void *instance, int16_t *out_lr, int frames) {
     const float cho_rate = cho2 ? 0.90f : 0.482f;                          /* Hz */
     const float cho_c[2] = {(cho2 ? 5.10f : 3.33f) * 0.001f * SAMPLE_RATE, (cho2 ? 4.90f : 3.10f) * 0.001f * SAMPLE_RATE};
     const float cho_a[2] = {(cho2 ? 3.40f : 1.87f) * 0.001f * SAMPLE_RATE, (cho2 ? 3.30f : 1.80f) * 0.001f * SAMPLE_RATE};
+    /* the wet sits 1.4x above the dry [M, both machines]; dry alone without chorus */
+    const float cho_dry = (s->chorus != CHO_OFF) ? 0.55f : 1.0f, cho_wet = (s->chorus != CHO_OFF) ? 0.77f : 0.0f;
+    /* knob targets for the smoothers */
+    const float hp_g_t = 1.0f - expf(-TWO_PI * fmaxf(HPF_MIN, HPF_HZ * s->hpf - HPF_OFFS) / SAMPLE_RATE);
+    if (!s->sm_ready) {                    /* first block: start AT the knobs, no glide */
+        s->sm.cutoff = s->cutoff; s->sm.resonance = s->resonance; s->sm.env_mod = s->env_mod;
+        s->sm.lfo_mod = s->lfo_mod; s->sm.key_follow = s->key_follow; s->sm.hp_g = hp_g_t;
+        s->sm.src_mix = s->src_mix; s->sm.vca_level = s->vca_level; s->sm.volume = s->volume * trim_g;
+        s->sm.sustain = s->sustain; s->sm.lfo_pitch = s->lfo_pitch; s->sm.env_pitch = s->env_pitch;
+        s->sm.tune2 = s->tune2; s->sm.fine2 = s->fine2; s->sm.master_tune = s->master_tune;
+        s->sm.gain = gain_k; s->sm.cho_dry = cho_dry; s->sm.cho_wet = cho_wet;
+        for (int c = 0; c < 2; c++) { s->sm.cho_c[c] = cho_c[c]; s->sm.cho_a[c] = cho_a[c]; }
+        s->sm_ready = 1;
+    }
 
     for (int n = 0; n < frames; n++) {
         /* ---- 10 ms knob smoothing ---- */
@@ -788,7 +794,12 @@ static void render_block(void *instance, int16_t *out_lr, int frames) {
         SMOOTH(src_mix, s->src_mix);   SMOOTH(vca_level, s->vca_level);  SMOOTH(volume, s->volume * trim_g);
         SMOOTH(sustain, s->sustain);   SMOOTH(lfo_pitch, s->lfo_pitch);  SMOOTH(env_pitch, s->env_pitch);
         SMOOTH(tune2, s->tune2);       SMOOTH(fine2, s->fine2);          SMOOTH(master_tune, s->master_tune);
+        SMOOTH(gain, gain_k);          SMOOTH(cho_dry, cho_dry);        SMOOTH(cho_wet, cho_wet);
 #undef SMOOTH
+        for (int c = 0; c < 2; c++) {                                      /* 50 ms: these move the delay */
+            s->sm.cho_c[c] += 0.2f * SM_COEF * (cho_c[c] - s->sm.cho_c[c]);
+            s->sm.cho_a[c] += 0.2f * SM_COEF * (cho_a[c] - s->sm.cho_a[c]);
+        }
         const float sus = s->sm.sustain;
         const float k = s->sm.resonance * RESO_K;                          /* self-osc above 4 */
 
@@ -943,7 +954,7 @@ static void render_block(void *instance, int16_t *out_lr, int frames) {
             }
         }
 
-        mix *= gain_k;
+        mix *= s->sm.gain;
 
         /* ---- the one HPF, on the mixed voices (first order) ---- */
         s->hp_z += s->sm.hp_g * (mix - s->hp_z);
@@ -968,7 +979,7 @@ static void render_block(void *instance, int16_t *out_lr, int frames) {
 
         float wet[2];
         for (int c = 0; c < 2; c++) {
-            float rp = (float)s->cho_w - (cho_c[c] + cho_a[c] * (c ? -tri : tri));
+            float rp = (float)s->cho_w - (s->sm.cho_c[c] + s->sm.cho_a[c] * (c ? -tri : tri));
             if (rp < 0.0f) rp += CHORUS_MAXDL;
             int ip = (int)rp; float fp = rp - ip;
             /* 4-point Lagrange: a linear tap would dull the treble as it sweeps */
@@ -984,10 +995,8 @@ static void render_block(void *instance, int16_t *out_lr, int frames) {
         float l = mix, r = mix;
         /* Output mixer IC8: dry via R19/R22 47k, BBD via R21/R23 39k. With the MN3009's
          * own gain the wet sits 1.4x above the dry [M, both machines]. */
-        if (s->chorus != CHO_OFF) {
-            l = mix * 0.55f + wet[0] * 0.77f;
-            r = mix * 0.55f + wet[1] * 0.77f;
-        }
+        l = mix * s->sm.cho_dry + wet[0] * s->sm.cho_wet;
+        r = mix * s->sm.cho_dry + wet[1] * s->sm.cho_wet;
 
         /* output stage: transparent soft limiter + hard-clamp guard */
         l = l * s->sm.volume; r = r * s->sm.volume;
