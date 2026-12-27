@@ -4,87 +4,124 @@
     {
       "title": "About",
       "lines": [
-        "JX: the Roland JX-3P, modelled",
-        "on its service-notes circuit. 6",
-        "voices, 2 DCOs, IR3109 VCF, one",
-        "ENV, one LFO, dual-BBD chorus.",
-        "Knobs read 0-10 like the PG-200.",
-        "CC64 = HOLD. Wheel = LFO Trigger."
+        "JX: the Roland JX-3P,",
+        " modelled on its",
+        " service-notes",
+        " circuit.",
+        "6 voices, 2 DCOs,",
+        " IR3109 VCF, one ENV,",
+        " one LFO, dual-BBD",
+        " chorus.",
+        "Knobs read 0-10 like",
+        " the PG-200.",
+        "CC64 = HOLD.",
+        "Wheel = LFO Trigger."
       ]
     },
     {
       "title": "Main",
       "lines": [
-        "Cutoff Freq, Resonance, ENV Mod,",
-        "Source Mix, LFO Rate, Attack,",
-        "Release, Chorus. Jog: DCO-1 /",
-        "DCO-2, Freq Mod, VCF / VCA,",
-        "ENV / LFO, Patch."
+        "Cutoff Freq,",
+        " Resonance, ENV Mod,",
+        " Source Mix, LFO Rate,",
+        " Attack, Release,",
+        " Chorus.",
+        "Jog: DCO-1 / DCO-2,",
+        " Freq Mod, VCF / VCA,",
+        " ENV / LFO, Patch."
       ]
     },
     {
       "title": "DCO-1 / DCO-2",
       "lines": [
-        "Range 16'/8'/4'. Waveform: Pulse,",
-        "Square, Saw (DCO-2 adds Noise).",
-        "The JX pulse is thin low, fuller",
-        "high. Cross Mod: Sync locks DCO-2",
-        "to DCO-1; Metal resets DCO-2 from",
-        "both (clang). Tune, Fine Tune,",
-        "Source Mix."
+        "Range 16'/8'/4'.",
+        "Waveform: Pulse,",
+        " Square, Saw (DCO-2",
+        " adds Noise).",
+        "The JX pulse is thin",
+        " low, fuller high.",
+        "Cross Mod: Sync locks",
+        " DCO-2 to DCO-1; Metal",
+        " resets DCO-2 from",
+        " both (clang).",
+        "Tune, Fine Tune,",
+        " Source Mix."
       ]
     },
     {
       "title": "Freq Mod",
       "lines": [
-        "LFO Depth and ENV Depth for the",
-        "DCOs, ENV Polarity Pos/Neg. The",
-        "DCO-1/DCO-2 LFO and ENV switches",
-        "route them per DCO. With an LFO",
-        "switch off, the mod wheel plays",
-        "the LFO Trigger: vibrato at the",
-        "patch's LFO Depth. Octave."
+        "LFO Depth and ENV",
+        " Depth for the DCOs,",
+        " ENV Polarity Pos/Neg.",
+        "The DCO-1/DCO-2 LFO",
+        " and ENV switches",
+        " route them per DCO.",
+        "With an LFO switch",
+        " off, the mod wheel",
+        " plays the LFO",
+        " Trigger: vibrato at",
+        " the patch's LFO",
+        " Depth.",
+        "Octave."
       ]
     },
     {
       "title": "VCF / VCA",
       "lines": [
-        "HPF (one, on the voice mix), Cutoff",
-        "Freq, Resonance (self-oscillates;",
-        "bass thins as it rises), LFO Mod,",
-        "ENV Mod, Pitch Follow (10 = 1:1),",
-        "ENV Polarity, VCA Mode ENV/Gate."
+        "HPF (one, on the voice",
+        " mix), Cutoff Freq,",
+        " Resonance",
+        " (self-oscillates; bass",
+        " thins as it rises),",
+        " LFO Mod, ENV Mod,",
+        " Pitch Follow (10 =",
+        " 1:1), ENV Polarity, VCA",
+        " Mode ENV/Gate."
       ]
     },
     {
       "title": "ENV / LFO",
       "lines": [
-        "Attack, Decay, Sustain, Release:",
-        "one ENV per voice for VCA, VCF and",
-        "pitch. LFO Waveform Sine/Square/",
-        "Random, Rate, Delay Time. VCA",
-        "Level. ENV and LFO step every 10",
-        "ms, like the JX's CPU."
+        "Attack, Decay, Sustain,",
+        " Release: one ENV per",
+        " voice for VCA, VCF",
+        " and pitch.",
+        "LFO Waveform",
+        " Sine/Square/Random,",
+        " Rate, Delay Time.",
+        "VCA Level.",
+        "ENV and LFO step",
+        " every 10 ms, like the",
+        " JX's CPU."
       ]
     },
     {
       "title": "Patch",
       "lines": [
-        "01-32: preset banks A1-B16, as",
-        "on the JX-3P panel (rebuilt).",
-        "33-64: factory bank C1-D16, from",
-        "the original data cassette.",
-        "65-97: JX-move originals (Init).",
-        "Random, Init, Master Tune, Bend,",
-        "Key Assign, Volume, Drift."
+        "01-32: preset banks",
+        " A1-B16, as on the",
+        " JX-3P panel (rebuilt).",
+        "33-64: factory bank",
+        " C1-D16, from the",
+        " original data",
+        " cassette.",
+        "65-97: JX-move",
+        " originals (Init).",
+        "Random, Init, Master",
+        " Tune, Bend, Key",
+        " Assign, Volume, Drift."
       ]
     },
     {
       "title": "Chorus",
       "lines": [
-        "Off / I / II. I = the JX chorus:",
-        "two BBDs swept in anti-phase by a",
-        "slow triangle. II = faster sweep."
+        "Off / I / II.",
+        "I = the JX chorus:",
+        " two BBDs swept in",
+        " anti-phase by a slow",
+        " triangle.",
+        "II = faster sweep."
       ]
     }
   ]
