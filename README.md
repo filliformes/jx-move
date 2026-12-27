@@ -69,12 +69,14 @@ Requires Docker (ARM64 cross-compile) or an `aarch64-linux-gnu-gcc` toolchain.
 ./scripts/install.sh
 ```
 
-Or install via the Schwung Manager.
+Or install a release: download `jx-move-module.tar.gz` from the
+[releases page](https://github.com/filliformes/jx-move/releases) and unpack it into
+`/data/UserData/schwung/modules/sound_generators/` on the Move, then power-cycle.
 
 ## Status
 
-v0.1.0 in progress — faithful DCOs, Metal, IR3109-style VCF, BBD chorus and the preset bank are
-built, the factory bank is in and the engine is calibrated against it (see `design-spec.md`).
+v0.1.0, first release. The engine is checked against numbers measured on real JX-3Ps
+(`tests/run.sh`; facts, sources and what is still unsure in `docs/jx3p-circuit.md`).
 
 ## License
 
