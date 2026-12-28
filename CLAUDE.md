@@ -25,11 +25,12 @@ Circuit facts, measured laws and what is still unsure: **`docs/jx3p-circuit.md`*
 - **MODS page** (user's choice, 2026-12-28; the only extras besides Chorus II): Velocity (default Off), its
   Amount (`1 - amt * (1 - vel)`, default 7.5 = MKS-30, 25 to 100 %) and Chorus Speed (default 5 = stock). Presets leave them alone; state saves them.
 - **VCF** = IR3109: TPT 4-pole, zero-delay feedback, saturating transistor pair in the feedback
-  (`FB_SAT`, `RESO_K`), no passband makeup. CV = one DAC word clamped to 12 octaves, C104 1.4 ms.
+  (`FB_SAT`, `reso_k()`: shut below 2 of 10), stages linear on purpose (measured inaudible), no passband makeup. CV = one DAC word clamped to 12 octaves, C104 1.4 ms.
 - **VCA** = one transistor as a variable resistor: `vca_curve` (even harmonics), then the op-amp's
   headroom (`vca_drive`). CV through two 2.2 ms RC poles — also de-clicks Gate mode.
 - **HPF**: one OTA one-pole on the summed voices, cutoff **linear** in the knob (0–1.28 kHz).
-- **Source Mix** through two transistor resistors (plateau in the middle), not a lerp.
+- **Source Mix** through two transistor resistors (plateau in the middle), not a lerp. The program inverts the knob:
+  BAL1 = 9.4 V × (1 − mix) = DCO-1.
 - **Chorus**: ~10 kHz 4-pole filter + 7.2 kHz pole → two MN3009 (firm clip on loud chords), delays
   **linear in the triangle**: 3.33±1.87 / 3.10±1.80 ms in opposition, 0.48 Hz, wet 1.4× dry
   (measured on two machines). No compander. Mode II is an extra, not hardware.
@@ -79,7 +80,7 @@ When changing a page's knobs, update BOTH the C `get_param("ui_hierarchy")` stri
 - Band-limiting: 4-point B-spline BLEP/BLAMP at exact event times, 2-sample latency.
   Bare-oscillator aliasing ≈ −41..−44 dB at C7 (analysis floor −47 dB).
 - **Knob laws are measured** on filmed machines (constants tagged [M] / [S] at the top of the C file).
-  `relaw()` converts saved sets from before them (state tag `"law":"3"`, chain `relaw` then `relaw2`); never change a law without
+  `relaw()` converts saved sets from before them (state tag `"law":"4"`, chain `relaw`, `relaw2`, `relaw3`); never change a law without
   bumping that tag, converting the 33 originals, and leaving A1–B16 alone.
 - Gain staging: VCA = `vca_drive(filt * vca2 * vca_level / 0.6)` — linear to 1.0, soft ceiling
   1.25 (owner's manual Note 5: Level too high distorts) — then `OUT_GAIN` 0.70 × mode gain

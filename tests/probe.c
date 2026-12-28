@@ -73,6 +73,16 @@ static void filter(void) {
 }
 /* Reference numbers: Roland's program run in an 8031 emulator, read at the DAC (docs/jx3p-circuit.md). */
 static void set(synth_t *s, const char *k, double x) { char v[24]; snprintf(v,24,"%.4f",x); A->set_param(s,k,v); }
+/* Reference numbers: the main-board schematic solved with 2SC945s (docs/jx3p-circuit.md). */
+static void parts(void) {
+    puts("-- parts of the main board");
+    struct { double m, d1, d2; } g[] = {{2,-.5,-23.1},{3.5,-2.4,-10.1},{5.5,-5.0,-5.4},{7.8,-10.4,-2.3},{8.5,-13.9,-1.5}};
+    for (int i = 0; i < 5; i++) { synth_t *s = mk(); A->set_param(s,"src_mix","0"); non(s,60); run(s,4096,0); double r = s->mix_g1; char v[64]; snprintf(v,16,"%g",g[i].m); A->set_param(s,"src_mix",v); run(s,SR/4,0);
+        snprintf(v,64,"Source Mix %.1f: DCO-1, dB",g[i].m); check(v, db(s->mix_g1/r), g[i].d1, .8); snprintf(v,64,"Source Mix %.1f: DCO-2, dB",g[i].m); check(v, db(s->mix_g2/r), g[i].d2, 1.6); A->destroy_instance(s); }
+    check("Resonance 1: still shut, loop gain", reso_k(.1f), 0, .02); check("Resonance 6, loop gain", reso_k(.6f), 2.8, .1);
+    double hz[] = {0,68,269,606,1279}, k[] = {0,1,2.5,5,10}; for (int i = 1; i < 5; i++) { synth_t *s = mk(); char v[40]; snprintf(v,16,"%g",k[i]); A->set_param(s,"hpf",v); non(s,60); run(s,SR/4,0); snprintf(v,40,"HPF %.1f, Hz",k[i]); check(v, -log1p(-s->sm.hp_g)*SR/(2*M_PI), hz[i], 4); A->destroy_instance(s); }
+    double cv[] = {.05,.12,.3,.89}, dbv[] = {-42.7,-18.1,-6.1,4.8}; for (int i = 0; i < 4; i++) { char v[40]; snprintf(v,40,"VCA at CV %.2f, dB",cv[i]); check(v, db(vca_gain(cv[i])), dbv[i], i ? 1.3 : 3); }
+}
 static void envs(void) {
     puts("-- the program's laws");
     struct { double k, t; } a[] = {{2.008,.106},{2.52,.230},{5.0,.584},{8.0,1.88}};
@@ -136,7 +146,9 @@ static void robust(void) {
     synth_t *s = A->create_instance(0,0); A->set_param(s,"state","{\"panel\":\"10\",\"preset\":\"65 Init\",\"cutoff\":\"5.0\",\"lfo_rate\":\"6.0\"}");
     check("old set: Cutoff 5.0 keeps its Hz", CUT_F0*pow(2,DAC_OCT*KNOB_DAC*s->cutoff), 60*pow(2,4.5), 8); check("old set: LFO 6.0 keeps its Hz", lfo_step(s->lfo_rate)/.0228, .05*pow(600,.6), .05);
     A->set_param(s,"state","{\"panel\":\"10\",\"preset\":\"33 C1\",\"cutoff\":\"5.3500\"}"); check("old set on C1: becomes A1, tape value kept", s->cutoff + 10*s->preset, .5354, .0011);
-    A->set_param(s,"state","{\"panel\":\"10\",\"law\":\"2\",\"preset\":\"40 C8\",\"env_pol\":\"Neg\",\"env_mod\":\"3.0\",\"cutoff\":\"8.0\",\"attack\":\"4.7\"}"); check("law 2 set: Neg ENV, resting cutoff kept", s->cutoff, .5, .0006); check("law 2 set: attack kept, s", .0057/env_rate(s->attack), .44, .03); A->destroy_instance(s);
+    A->set_param(s,"state","{\"panel\":\"10\",\"law\":\"2\",\"preset\":\"40 C8\",\"env_pol\":\"Neg\",\"env_mod\":\"3.0\",\"cutoff\":\"8.0\",\"attack\":\"4.7\"}"); check("law 2 set: Neg ENV, resting cutoff kept", s->cutoff, .5, .0006); { synth_t *q = A->create_instance(0,0); A->set_param(q,"state","{\"panel\":\"10\",\"law\":\"3\",\"preset\":\"33 Init\",\"src_mix\":\"3.0\",\"resonance\":\"5.0\"}"); non(q,60); run(q,4096,0);
+      double b2 = 9.4*.3, i1 = fmin(1,(8.33-b2-.6)/4.5), i2 = (b2-.6)/4.5; i1 = fmin(i1, 1); check("law 3 set: same DCO balance, dB", db(q->mix_g2/q->mix_g1), db(i2/(120+56*i2)*(120+56*i1)/i1), .1); check("law 3 set: same loop gain", reso_k(q->resonance), 2.4, .05); A->destroy_instance(q); }
+    check("law 2 set: attack kept, s", .0057/env_rate(s->attack), .44, .03); A->destroy_instance(s);
 }
 static void cpu(void) {
     synth_t *s = A->create_instance(0,0); A->set_param(s,"preset","A1 String I"); A->set_param(s,"resonance","5"); A->set_param(s,"wave2","Pulse"); for (int i = 0; i < 6; i++) non(s,60+4*i); run(s,SR/2,0);
@@ -167,5 +179,5 @@ int main(int c, char **v) {
             A->destroy_instance(s); } printf("%s|%.4f|%.3f|%.3f\n", PRESETS[p].name, st, pk, PRESETS[p].lvl); }
         return 0;
     }
-    waves(); filter(); envs(); mods(); switches(); robust(); cpu(); printf("%s\n", fails ? "FAILED" : "all checks passed"); return fails != 0;
+    waves(); filter(); parts(); envs(); mods(); switches(); robust(); cpu(); printf("%s\n", fails ? "FAILED" : "all checks passed"); return fails != 0;
 }
