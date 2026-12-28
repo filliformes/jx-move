@@ -243,7 +243,7 @@ typedef struct {
 typedef struct {
     int    active;
     int    note;            /* base MIDI note */
-    float  vel;             /* 0..1 (unused: the JX-3P has no velocity) */
+    float  vel;             /* 0..1, heard only with MODS Velocity on */
     int    gate;            /* key (or HOLD pedal) down */
     uint32_t age;           /* for stealing */
 
@@ -335,6 +335,7 @@ typedef struct {
 
     /* MODS page: what owners add to a JX-3P */
     int   velocity;         /* VEL_*: off on the original */
+    float vel_amt;          /* 0..1: how far a soft note falls; 0.75 = the MKS-30 */
     float cho_speed;        /* 0..1, 0.5 = the original's fixed speed */
 
     /* the single shared LFO, refreshed every loop */
@@ -357,6 +358,7 @@ typedef struct {
         float cutoff, resonance, env_mod, lfo_mod, key_follow, hp_g;
         float src_mix, vca_level, volume, sustain;
         float lfo_pitch, env_pitch, tune2, fine2, master_tune;
+        float vel_amt;
         float gain, cho_dry, cho_wet, cho_c[2], cho_a[2];   /* key assign and chorus switches */
     } sm;
     float mix_g1, mix_g2;       /* DCO-1 / DCO-2 gains through TR106 / TR105 */
@@ -386,7 +388,7 @@ static void set_defaults(synth_t *s) {
     s->master_tune = 0.0f; s->bend_range = 2;
     s->volume = 0.85f; s->drift = 0.3f;
     s->pitch_bend = 0.0f; s->mod_wheel = 0.0f;
-    s->velocity = VEL_OFF; s->cho_speed = 0.5f;
+    s->velocity = VEL_OFF; s->vel_amt = 0.75f; s->cho_speed = 0.5f;
     apply_preset(s, parse_preset("Init"));
 }
 
@@ -813,7 +815,7 @@ static void render_block(void *instance, int16_t *out_lr, int frames) {
         s->sm.src_mix = s->src_mix; s->sm.vca_level = s->vca_level; s->sm.volume = s->volume * trim_g;
         s->sm.sustain = s->sustain; s->sm.lfo_pitch = s->lfo_pitch; s->sm.env_pitch = s->env_pitch;
         s->sm.tune2 = s->tune2; s->sm.fine2 = s->fine2; s->sm.master_tune = s->master_tune;
-        s->sm.gain = gain_k; s->sm.cho_dry = cho_dry; s->sm.cho_wet = cho_wet;
+        s->sm.vel_amt = s->vel_amt; s->sm.gain = gain_k; s->sm.cho_dry = cho_dry; s->sm.cho_wet = cho_wet;
         for (int c = 0; c < 2; c++) { s->sm.cho_c[c] = cho_c[c]; s->sm.cho_a[c] = cho_a[c]; }
         s->sm_ready = 1;
     }
@@ -826,7 +828,7 @@ static void render_block(void *instance, int16_t *out_lr, int frames) {
         SMOOTH(src_mix, s->src_mix);   SMOOTH(vca_level, s->vca_level);  SMOOTH(volume, s->volume * trim_g);
         SMOOTH(sustain, s->sustain);   SMOOTH(lfo_pitch, s->lfo_pitch);  SMOOTH(env_pitch, s->env_pitch);
         SMOOTH(tune2, s->tune2);       SMOOTH(fine2, s->fine2);          SMOOTH(master_tune, s->master_tune);
-        SMOOTH(gain, gain_k);          SMOOTH(cho_dry, cho_dry);        SMOOTH(cho_wet, cho_wet);
+        SMOOTH(vel_amt, s->vel_amt);   SMOOTH(gain, gain_k);          SMOOTH(cho_dry, cho_dry);        SMOOTH(cho_wet, cho_wet);
 #undef SMOOTH
         for (int c = 0; c < 2; c++) {                                      /* 50 ms: these move the delay */
             s->sm.cho_c[c] += 0.2f * SM_COEF * (cho_c[c] - s->sm.cho_c[c]);
@@ -918,8 +920,9 @@ static void render_block(void *instance, int16_t *out_lr, int frames) {
                 v->k_w1 = clampf(1.0f - wt / v->k_f1, 0.7f, 1.3f);
                 v->k_w2 = clampf(1.0f + wt / v->k_f2, 0.7f, 1.3f);
 
-                /* Velocity, off on the original: the MKS-30's scaling, a quarter to all */
-                float vel = 0.25f + 0.75f * v->vel;
+                /* Velocity, off on the original. A full hit is the patch as programmed, a soft
+                 * one falls by Amount: 7.5 is the MKS-30's scaling, a quarter to all. */
+                float vel = 1.0f - s->sm.vel_amt * (1.0f - v->vel);
                 float vf = (s->velocity & VEL_VCF) ? vel : 1.0f, va = (s->velocity & VEL_VCA) ? vel : 1.0f;
                 float dac = clampf(s->sm.cutoff * KNOB_DAC + s->sm.lfo_mod * LFO_VCF_DAC * lfo, 0.0f, 1.0f);
                 dac = fminf(1.0f, dac + s->sm.key_follow * KNOB_DAC * fmaxf(0.0f, v->note + oct - KCV_REF) * (2.0f / 256.0f));
@@ -1253,6 +1256,7 @@ static const char *CHAIN_PARAMS =
  "{\"key\":\"volume\",\"name\":\"Volume\",\"short_name\":\"VOL\",\"type\":\"float\",\"min\":0,\"max\":10,\"step\":0.1,\"display_format\":\"%.1f\"},"
  "{\"key\":\"drift\",\"name\":\"Drift\",\"short_name\":\"DRIFT\",\"type\":\"float\",\"min\":0,\"max\":10,\"step\":0.1,\"display_format\":\"%.1f\"},"
  "{\"key\":\"velocity\",\"name\":\"Velocity\",\"short_name\":\"VEL\",\"type\":\"enum\",\"options\":[\"Off\",\"VCF\",\"VCA\",\"Both\"]},"
+ "{\"key\":\"vel_amt\",\"name\":\"Velocity Amount\",\"short_name\":\"AMT\",\"type\":\"float\",\"min\":0,\"max\":10,\"step\":0.1,\"display_format\":\"%.1f\"},"
  "{\"key\":\"cho_speed\",\"name\":\"Chorus Speed\",\"short_name\":\"SPEED\",\"type\":\"float\",\"min\":0,\"max\":10,\"step\":0.1,\"display_format\":\"%.1f\"}"
 "]";
 
@@ -1265,7 +1269,7 @@ static const char *UI_HIERARCHY =
  "\"pitch\":{\"name\":\"Freq Mod\",\"knobs\":[\"lfo_pitch\",\"env_pitch\",\"pitch_pol\",\"fm_lfo1\",\"fm_env1\",\"fm_lfo2\",\"fm_env2\",\"octave\"],\"params\":[\"lfo_pitch\",\"env_pitch\",\"pitch_pol\",\"fm_lfo1\",\"fm_env1\",\"fm_lfo2\",\"fm_env2\",\"octave\"]},"
  "\"filter\":{\"name\":\"VCF / VCA\",\"knobs\":[\"hpf\",\"cutoff\",\"resonance\",\"lfo_mod\",\"env_mod\",\"key_follow\",\"env_pol\",\"vca_mode\"],\"params\":[\"hpf\",\"cutoff\",\"resonance\",\"lfo_mod\",\"env_mod\",\"key_follow\",\"env_pol\",\"vca_mode\"]},"
  "\"envlfo\":{\"name\":\"ENV / LFO\",\"knobs\":[\"attack\",\"decay\",\"sustain\",\"release\",\"lfo_wave\",\"lfo_rate\",\"lfo_delay\",\"vca_level\"],\"params\":[\"attack\",\"decay\",\"sustain\",\"release\",\"lfo_wave\",\"lfo_rate\",\"lfo_delay\",\"vca_level\"]},"
- "\"mods\":{\"name\":\"MODS\",\"knobs\":[\"velocity\",\"cho_speed\"],\"params\":[\"velocity\",\"cho_speed\"]},"
+ "\"mods\":{\"name\":\"MODS\",\"knobs\":[\"velocity\",\"vel_amt\",\"cho_speed\"],\"params\":[\"velocity\",\"vel_amt\",\"cho_speed\"]},"
  "\"patch\":{\"name\":\"Patch\",\"knobs\":[\"preset\",\"rnd_patch\",\"init\",\"master_tune\",\"bend_range\",\"poly\",\"volume\",\"drift\"],\"params\":[\"preset\",\"rnd_patch\",\"init\",\"master_tune\",\"bend_range\",\"poly\",\"volume\",\"drift\"]}}}";
 
 /* Panel scale: continuous knobs are shown and exchanged 0..10, like the PG-200's
@@ -1274,7 +1278,7 @@ static const char *UI_HIERARCHY =
 #ifndef PANEL_SCALE
 #define PANEL_SCALE 10.0f
 #endif
-static const char *PANEL_KEYS[] = {"cutoff","resonance","env_mod","src_mix","lfo_rate","attack","decay","sustain","release","lfo_pitch","env_pitch","hpf","lfo_mod","key_follow","lfo_delay","vca_level","volume","drift","cho_speed"};
+static const char *PANEL_KEYS[] = {"cutoff","resonance","env_mod","src_mix","lfo_rate","attack","decay","sustain","release","lfo_pitch","env_pitch","hpf","lfo_mod","key_follow","lfo_delay","vca_level","volume","drift","vel_amt","cho_speed"};
 static int is_panel_key(const char *k) {
     for (unsigned i = 0; i < sizeof PANEL_KEYS / sizeof PANEL_KEYS[0]; i++)
         if (strcmp(k, PANEL_KEYS[i]) == 0) return 1;
@@ -1297,7 +1301,7 @@ static const char *STATE_KEYS[] = {
     "lfo_pitch","env_pitch","pitch_pol","fm_lfo1","fm_env1","fm_lfo2","fm_env2","octave",
     "hpf","cutoff","resonance","lfo_mod","env_mod","key_follow","env_pol","vca_mode",
     "attack","decay","sustain","release","lfo_wave","lfo_rate","lfo_delay","vca_level",
-    "chorus","master_tune","bend_range","poly","volume","drift","velocity","cho_speed"
+    "chorus","master_tune","bend_range","poly","volume","drift","velocity","vel_amt","cho_speed"
 };
 #define NUM_STATE_KEYS ((int)(sizeof(STATE_KEYS)/sizeof(STATE_KEYS[0])))
 
@@ -1434,6 +1438,7 @@ static void set_param(void *instance, const char *key, const char *val) {
     else if (strcmp(key,"master_tune")==0)s->master_tune = clampf(roundf(f),-50,50);
     else if (strcmp(key,"bend_range")==0) s->bend_range = (int)clampf(f,0,12);
     else if (strcmp(key,"volume")==0)     s->volume = clampf(f,0,1);
+    else if (strcmp(key,"vel_amt")==0)    s->vel_amt = clampf(f,0,1);
     else if (strcmp(key,"cho_speed")==0)  s->cho_speed = clampf(f,0,1);
     else if (strcmp(key,"drift")==0)      s->drift = clampf(f,0,1);
     else if (strcmp(key,"preset")==0)     apply_preset(s, parse_preset(val));
@@ -1531,6 +1536,7 @@ static int get_param(void *instance, const char *key, char *buf, int buf_len) {
     if (strcmp(key,"vca_level")==0)  return snprintf(buf,buf_len,"%.4f",s->vca_level * PANEL_SCALE);
     if (strcmp(key,"master_tune")==0)return snprintf(buf,buf_len,"%d",(int)lrintf(s->master_tune));
     if (strcmp(key,"bend_range")==0) return snprintf(buf,buf_len,"%d",s->bend_range);
+    if (strcmp(key,"vel_amt")==0)    return snprintf(buf,buf_len,"%.4f",s->vel_amt * PANEL_SCALE);
     if (strcmp(key,"cho_speed")==0)  return snprintf(buf,buf_len,"%.4f",s->cho_speed * PANEL_SCALE);
     if (strcmp(key,"volume")==0)     return snprintf(buf,buf_len,"%.4f",s->volume * PANEL_SCALE);
     if (strcmp(key,"drift")==0)      return snprintf(buf,buf_len,"%.4f",s->drift * PANEL_SCALE);

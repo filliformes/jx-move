@@ -22,8 +22,8 @@ Circuit facts, measured laws and what is still unsure: **`docs/jx3p-circuit.md`*
   DCO pitch. Neg polarity = `1 - env`, added. One shared LFO: triangle / square / random twice a cycle / fast
   random, rate and depths **linear**, LFO Delay global (silent quarter, then fade). Mod wheel = MKS-30: vibrato
   up to half of LFO Depth's range on both DCOs, whatever the patch. HOLD = CC64.
-- **MODS page** (user's choice, 2026-12-28; the only extras besides Chorus II): Velocity (MKS-30 scaling, 25 to
-  100 %, default Off) and Chorus Speed (default 5 = stock). Presets leave them alone; state saves them.
+- **MODS page** (user's choice, 2026-12-28; the only extras besides Chorus II): Velocity (default Off), its
+  Amount (`1 - amt * (1 - vel)`, default 7.5 = MKS-30, 25 to 100 %) and Chorus Speed (default 5 = stock). Presets leave them alone; state saves them.
 - **VCF** = IR3109: TPT 4-pole, zero-delay feedback, saturating transistor pair in the feedback
   (`FB_SAT`, `RESO_K`), no passband makeup. CV = one DAC word clamped to 12 octaves, C104 1.4 ms.
 - **VCA** = one transistor as a variable resistor: `vca_curve` (even harmonics), then the op-amp's
@@ -48,7 +48,7 @@ Circuit facts, measured laws and what is still unsure: **`docs/jx3p-circuit.md`*
 - **pitch** "Freq Mod": lfo_pitch, env_pitch, pitch_pol, fm_lfo1, fm_env1, fm_lfo2, fm_env2, octave
 - **filter** "VCF / VCA": hpf, cutoff, resonance, lfo_mod, env_mod, key_follow, env_pol, vca_mode
 - **envlfo** "ENV / LFO": attack, decay, sustain, release, lfo_wave, lfo_rate, lfo_delay, vca_level
-- **mods** "MODS": velocity, cho_speed
+- **mods** "MODS": velocity, vel_amt, cho_speed
 - **patch** "Patch" (last — the user wants it there): preset, rnd_patch, init, master_tune, bend_range, poly, volume, drift
 
 **Vintage-panel face (user requirement: must feel like the hardware, not a plugin).** PG-200

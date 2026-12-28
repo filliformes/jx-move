@@ -28,8 +28,8 @@ built for the [Schwung](https://github.com/charlesvestal/schwung) framework.
 - Not velocity-sensitive unless you ask (see MODS), like the original keyboard. HOLD pedal (CC64).
   Mono/Unison remember held notes.
 - **Pitch wheel** (Bend Range) and **mod wheel** (vibrato on every patch, as on the MKS-30 rack version).
-- **MODS page**, off by default: **Velocity** to the filter envelope, the VCA or both, with the MKS-30's
-  scaling, and **Chorus Speed** (5 = the original's fixed speed).
+- **MODS page**, off by default: **Velocity** to the filter envelope, the VCA or both, with an
+  **Amount** (7.5 = the MKS-30's scaling), and **Chorus Speed** (5 = the original's fixed speed).
 - **Drift** modelled on the two master oscillators (DCO-1 vs DCO-2 beat slowly) plus per-voice
   filter/VCA tolerances.
 - **The original presets A1–B16** (01–32), String I to Jet, with Roland's exact settings for every knob
@@ -51,7 +51,7 @@ Knobs 1–8 edit the current page.
 | **Freq Mod** | LFO Depth · ENV Depth · ENV Polarity · DCO-1 LFO · DCO-1 ENV · DCO-2 LFO · DCO-2 ENV · Octave |
 | **VCF / VCA** | HPF · Cutoff Freq · Resonance · LFO Mod · ENV Mod · Pitch Follow · ENV Polarity · VCA Mode |
 | **ENV / LFO** | Attack · Decay · Sustain · Release · LFO Waveform · LFO Rate · LFO Delay Time · VCA Level |
-| **MODS** | Velocity · Chorus Speed |
+| **MODS** | Velocity · Velocity Amount · Chorus Speed |
 | **Patch** | Patch (01–65) · Random · Init · Master Tune · Bend Range · Key Assign · Volume · Drift |
 
 ## Building

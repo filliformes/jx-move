@@ -152,10 +152,12 @@
           "name": "MODS",
           "knobs": [
             "velocity",
+            "vel_amt",
             "cho_speed"
           ],
           "params": [
             "velocity",
+            "vel_amt",
             "cho_speed"
           ]
         },
@@ -674,6 +676,16 @@
           "VCA",
           "Both"
         ]
+      },
+      {
+        "key": "vel_amt",
+        "name": "Velocity Amount",
+        "short_name": "AMT",
+        "type": "float",
+        "min": 0,
+        "max": 10,
+        "step": 0.1,
+        "display_format": "%.1f"
       },
       {
         "key": "cho_speed",
