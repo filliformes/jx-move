@@ -60,8 +60,11 @@ static void filter(void) {
     for (int i = 0; i < 4; i++) { synth_t *s = mk(); char v[16]; snprintf(v,16,"%g",t[i].c); A->set_param(s,"cutoff",v); snprintf(v,16,"%g",t[i].pf); A->set_param(s,"key_follow",v);
         A->set_param(s,"resonance","10"); A->set_param(s,"wave2","Noise"); A->set_param(s,"src_mix","10"); non(s,t[i].n); run(s,SR,0); run(s,SR/4,1);
         double f = peakf(t[i].hz*.5,t[i].hz*2,SR/4); snprintf(v,16,"%.0f",t[i].hz); printf("       cutoff %.1f follow %.0f key %d:", t[i].c,t[i].pf,t[i].n); check("ring, cents from measured", 1200*log2(f/t[i].hz), 0, 300);   /* knob read to +-0.25 = 300 c */
-        if (i == 0) { double a1 = amp(f,SR/4); check("resonance sine h2, dB", db(amp(2*f,SR/4)/a1), -37, 4);
-            synth_t *q = mk(); non(q,62); run(q,SR/2,0); run(q,SR/4,1); double sp = amp(293.66,SR/4)*M_PI/2; check("resonance sine re saw peak, dB", db(a1/sp), -11.7, 2.5); A->destroy_instance(q); }
+        if (i == 0) { double a1 = 0, h2 = 0; for (int r = 0; r < 16; r++) {      /* the noise that starts the ring differs per take: average fixed takes */
+                synth_t *z = mk(); reseed(z,r); A->set_param(z,"cutoff","4.1"); A->set_param(z,"key_follow","10"); A->set_param(z,"resonance","10"); A->set_param(z,"wave2","Noise"); A->set_param(z,"src_mix","10"); non(z,62); run(z,SR,0); run(z,SR/4,1);
+                double fz = peakf(t[0].hz*.5,t[0].hz*2,SR/4); double az = amp(fz,SR/4); a1 += db(az)/16; h2 += db(amp(2*fz,SR/4)/az)/16; A->destroy_instance(z); }
+            check("resonance sine h2, dB", h2, -37, 4);
+            synth_t *q = mk(); non(q,62); run(q,SR/2,0); run(q,SR/4,1); double sp = amp(293.66,SR/4)*M_PI/2; check("resonance sine re saw peak, dB", a1 - db(sp), -11.7, 2.5); A->destroy_instance(q); }
         A->destroy_instance(s); }
     double l[2]; for (int i = 0; i < 2; i++) { synth_t *s = mk(); A->set_param(s,"resonance",i?"10":"0"); non(s,54); run(s,SR,0); run(s,SR/2,1); l[i] = db(amp(185,SR/2)); A->destroy_instance(s); }
     check("bass at Resonance 10 re 0, dB", l[1]-l[0], -12, 3);

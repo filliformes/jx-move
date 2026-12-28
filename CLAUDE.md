@@ -66,7 +66,7 @@ popups are served in C (`ROOT_KNOB_NAMES`, same order as root.knobs).
 When changing a page's knobs, update BOTH the C `get_param("ui_hierarchy")` string AND
 `module.json` — the C copy is authoritative at runtime for a sound_generator.
 - Float params return `%.4f`; tune2/fine2/master_tune are `int` (+ `unit` st/ct), stored whole.
-- `src/help.json` = on-device help (lines ≤ 38 chars); build.sh copies it into the tarball.
+- `src/help.json` = on-device help (never wrapped, cut by pixel width at about 20 characters: run `check_help.py` from the `/move-schwung-release` skill); build.sh copies it into the tarball.
 - Build flags `-O2 -shared -fPIC -ffast-math` (fleet standard). UI contract test: `ui.c`.
 
 ## DSP model notes
@@ -131,4 +131,4 @@ When changing a page's knobs, update BOTH the C `get_param("ui_hierarchy")` stri
 Power-cycle the Move after module.json changes (host caches it).
 
 ## Release
-Use `/move-schwung-release 0.1.0`. Repo convention: `filliformes/jx-move` (default branch `master`).
+Use `/move-schwung-release <version>`. Repo convention: `filliformes/jx-move` (default branch `master`).

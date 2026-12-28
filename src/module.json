@@ -1,7 +1,7 @@
 {
   "id": "jx-move",
   "name": "JX",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "api_version": 2,
   "component_type": "sound_generator",
   "description": "Roland JX-3P, modelled on its service-notes circuit — 6-voice DCO poly, IR3109 VCF, dual-BBD chorus, the factory C/D bank",

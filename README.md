@@ -75,7 +75,7 @@ Or install a release: download `jx-move-module.tar.gz` from the
 
 ## Status
 
-v0.1.0, first release. The engine is checked against numbers measured on real JX-3Ps
+v0.1.1. The engine is checked against numbers measured on real JX-3Ps
 (`tests/run.sh`; facts, sources and what is still unsure in `docs/jx3p-circuit.md`).
 
 ## License
