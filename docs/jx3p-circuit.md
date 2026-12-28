@@ -44,7 +44,7 @@ The 32 patches sit in the program ROM as 21 bytes each (3 of switches, 18 pots, 
 A patch is never retuned to fit a recording. If one sounds wrong, a law is wrong.
 
 ## What nobody has settled
-- **Output filter.** The jack board prints R7/R8 3.3k into C1/C3 **.022** to ground, a pole at 2 kHz or lower. Two of three real recordings are flat to about 10 kHz, which .0022 would give. Not modelled; a close photo of C1 and C3 (223 or 222) would settle it.
+- **Output filter.** The jack board prints R7/R8 3.3k into C1/C3 **.022** to ground. Photos of a real board (149H215) confirm every resistor of the LEVEL switch [M]; C1 and C3 are green film capacitors whose marking cannot be read, and their size (about 7 mm) fits either value. With .022 the pole would be 1.6 kHz at LEVEL H and 720 Hz at M; with **.0022**, 16 and 7.2 kHz. Scored against 18 recorded patches with the filter base refitted each time (`outc.py`): poles of 1.5 kHz and 720 Hz are the worst on both machines (Roland's demo 3.6 dB without a pole, 4.2 and 4.5 with; the other 3.6 at 7 kHz, 3.9 and 4.7). So .022 is very likely a misprint for .0022 [D]. That costs 1.4 dB at 10 kHz at LEVEL H, so it is not modelled.
 - Fine Tune's range, the noise level, and differences between units.
 - Weakest patches: String II, Clav, Celesta, Brass I (5.7 to 6.9 dB). Mostly the reading of the clips: onsets 20 to 40 ms off, unknown key releases, hum.
 
