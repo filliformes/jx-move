@@ -56,12 +56,12 @@ static void waves(void) {
 }
 static void filter(void) {
     puts("-- VCF laws");
-    struct { double c, pf; int n; double hz; } t[] = {{4.1,10,62,1678},{4.1,10,74,3490},{4.3,0,60,470},{6.4,0,60,2650}};
-    for (int i = 0; i < 4; i++) { synth_t *s = mk(); char v[16]; snprintf(v,16,"%g",t[i].c); A->set_param(s,"cutoff",v); snprintf(v,16,"%g",t[i].pf); A->set_param(s,"key_follow",v);
+    struct { double c, pf; int n; double hz; } t[] = {{4.1,0,60,390},{4.3,0,60,470},{6.4,0,60,2650}};   /* first: by the law, the resonance tests hang on it */
+    for (int i = 0; i < 3; i++) { synth_t *s = mk(); char v[16]; snprintf(v,16,"%g",t[i].c); A->set_param(s,"cutoff",v); snprintf(v,16,"%g",t[i].pf); A->set_param(s,"key_follow",v);
         A->set_param(s,"resonance","10"); A->set_param(s,"wave2","Noise"); A->set_param(s,"src_mix","10"); non(s,t[i].n); run(s,SR,0); run(s,SR/4,1);
         double f = peakf(t[i].hz*.5,t[i].hz*2,SR/4); snprintf(v,16,"%.0f",t[i].hz); printf("       cutoff %.1f follow %.0f key %d:", t[i].c,t[i].pf,t[i].n); check("ring, cents from measured", 1200*log2(f/t[i].hz), 0, 300);   /* knob read to +-0.25 = 300 c */
         if (i == 0) { double a1 = 0, h2 = 0; for (int r = 0; r < 16; r++) {      /* the noise that starts the ring differs per take: average fixed takes */
-                synth_t *z = mk(); reseed(z,r); A->set_param(z,"cutoff","4.1"); A->set_param(z,"key_follow","10"); A->set_param(z,"resonance","10"); A->set_param(z,"wave2","Noise"); A->set_param(z,"src_mix","10"); non(z,62); run(z,SR,0); run(z,SR/4,1);
+                synth_t *z = mk(); reseed(z,r); A->set_param(z,"cutoff","4.1"); A->set_param(z,"resonance","10"); A->set_param(z,"wave2","Noise"); A->set_param(z,"src_mix","10"); non(z,62); run(z,SR,0); run(z,SR/4,1);
                 double fz = peakf(t[0].hz*.5,t[0].hz*2,SR/4); double az = amp(fz,SR/4); a1 += db(az)/16; h2 += db(amp(2*fz,SR/4)/az)/16; A->destroy_instance(z); }
             check("resonance sine h2, dB", h2, -37, 4);
             synth_t *q = mk(); non(q,62); run(q,SR/2,0); run(q,SR/4,1); double sp = amp(293.66,SR/4)*M_PI/2; check("resonance sine re saw peak, dB", a1 - db(sp), -11.7, 2.5); A->destroy_instance(q); }
@@ -71,19 +71,36 @@ static void filter(void) {
     synth_t *s = mk(); A->set_param(s,"cutoff","0"); non(s,54); run(s,SR/2,0); run(s,SR/4,1); double shut = db(rms(0,SR/4)); A->destroy_instance(s);
     check("Cutoff 0 silences a 185 Hz saw, dB", shut < -75 ? -75 : shut, -75, 3);
 }
+/* Reference numbers: Roland's program run in an 8031 emulator, read at the DAC (docs/jx3p-circuit.md). */
+static void set(synth_t *s, const char *k, double x) { char v[24]; snprintf(v,24,"%.4f",x); A->set_param(s,k,v); }
 static void envs(void) {
-    puts("-- envelope, LFO (video 1, knobs in view)");
-    struct { double k, t; } a[] = {{2.1,.108},{4.7,.44}}; 
-    for (int i = 0; i < 2; i++) { synth_t *s = mk(); char v[16]; snprintf(v,16,"%g",a[i].k); A->set_param(s,"attack",v); non(s,60); double t = 0; while (s->v[0].env < .999 && t < 5) { run(s,128,0); t += 128./SR; }
-        check(i ? "Attack 4.7, s" : "Attack 2.1, s", t, a[i].t, a[i].t*.15); A->destroy_instance(s); }
-    struct { const char *k; double v, tau; } d[] = {{"decay",4.9,.25},{"release",4.6,.23},{"release",5.5,.45}};
-    for (int i = 0; i < 3; i++) { synth_t *s = mk(); char v[16]; snprintf(v,16,"%g",d[i].v); A->set_param(s,d[i].k,v); if (i == 0) A->set_param(s,"sustain","0"); non(s,60); run(s, i ? SR/2 : 2048, 0); if (i) nof(s,60);
-        run(s,512,0); double e0 = s->v[0].env, t = 0; while (s->v[0].env > e0*.3679 && t < 9) { run(s,128,0); t += 128./SR; } snprintf(v,16,"%s %.1f tau, s",d[i].k,d[i].v); check(v, t, d[i].tau, d[i].tau*.25); A->destroy_instance(s); }
-    struct { double k, hz; } r[] = {{3.15,2.95},{4.7,4.39},{5.2,4.87},{6.3,5.6}};
-    for (int i = 0; i < 4; i++) { synth_t *s = mk(); char v[24]; snprintf(v,16,"%g",r[i].k); A->set_param(s,"lfo_rate",v); non(s,60); int c = 0; float p = 0; for (int q = 0; q < 10*SR/128; q++) { run(s,128,0); if (p < 0 && s->lfo_val >= 0) c++; p = s->lfo_val; }
-        snprintf(v,24,"LFO Rate %.2f, Hz",r[i].k); check(v, c/10., r[i].hz, .4); A->destroy_instance(s); }
-    synth_t *s = mk(); A->set_param(s,"lfo_rate","5"); A->set_param(s,"lfo_pitch","8"); A->set_param(s,"fm_lfo1","On"); non(s,60); run(s,SR,0); double lo = 1e9, hi = 0; for (int q = 0; q < 400; q++) { run(s,128,0); double f = s->v[0].k_f1; if (f<lo) lo=f; if (f>hi) hi=f; }
-    check("LFO Depth 8, semitones peak to peak", 12*log2(hi/lo), 3.03, .15); A->destroy_instance(s);
+    puts("-- the program's laws");
+    struct { double k, t; } a[] = {{2.008,.106},{2.52,.230},{5.0,.584},{8.0,1.88}};
+    for (int i = 0; i < 4; i++) { synth_t *s = mk(); set(s,"attack",a[i].k); non(s,60); double t = 0; while (s->v[0].env < .97 && t < 5) { run(s,128,0); t += 128./SR; }
+        char v[40]; snprintf(v,40,"Attack %.1f, s",a[i].k); check(v, t, a[i].t, a[i].t*.05 + .004); A->destroy_instance(s); }
+    struct { const char *k; double v, tau; } d[] = {{"decay",2.52,.246},{"decay",5.0,.620},{"decay",10,4.14},{"release",4.0,.458},{"release",10,4.40}};
+    for (int i = 0; i < 5; i++) { synth_t *s = mk(); set(s,d[i].k,d[i].v); int rel = i > 2; if (!rel) A->set_param(s,"sustain","0"); non(s,60); run(s, rel ? SR/2 : 1024, 0); if (rel) nof(s,60);
+        run(s,512,0); double e0 = s->v[0].env, t = 0; while (s->v[0].env > e0*.3679 && t < 9) { run(s,128,0); t += 128./SR; } char v[40]; snprintf(v,40,"%s %.1f tau, s",d[i].k,d[i].v); check(v, t, d[i].tau, d[i].tau*.07 + .004); A->destroy_instance(s); }
+    struct { double k, hz; } r[] = {{0,.128},{2.0,1.751},{4.96,3.979},{10,7.294}};
+    for (int i = 0; i < 4; i++) { synth_t *s = mk(); set(s,"lfo_rate",r[i].k); non(s,60); double z0 = -1, z1 = 0; int c = 0; float p = 0; for (int q = 0; q < 24*SR/128; q++) { run(s,128,0); if (p < 0 && s->lfo_val >= 0) { z1 = q*128./SR; if (z0 < 0) z0 = z1; else c++; } p = s->lfo_val; }
+        char v[40]; snprintf(v,40,"LFO Rate %.1f, Hz",r[i].k); check(v, c/(z1-z0), r[i].hz, r[i].hz*.02); A->destroy_instance(s); }
+    { synth_t *s = mk(); A->set_param(s,"lfo_wave","Random"); set(s,"lfo_rate",7.56); non(s,60); int c = 0; float p = 9; for (int q = 0; q < 10*SR/128; q++) { run(s,128,0); c += s->lfo_val != p; p = s->lfo_val; } check("Pulsar's random steps a second (12.5 on tape)", c/10., 12.5, .4); A->destroy_instance(s); }
+    { synth_t *s = mk(); A->set_param(s,"lfo_rate","5"); A->set_param(s,"lfo_pitch","8"); A->set_param(s,"fm_lfo1","On"); non(s,60); run(s,SR,0); double lo = 1e9, hi = 0; for (int q = 0; q < 400; q++) { run(s,128,0); double f = s->v[0].k_f1; if (f<lo) lo=f; if (f>hi) hi=f; }
+      check("LFO Depth 8, semitones peak to peak", 12*log2(hi/lo), 2.86, .12); A->destroy_instance(s); }
+    { synth_t *s = mk(); A->set_param(s,"lfo_pitch","10"); A->set_param(s,"fm_lfo1","On"); A->set_param(s,"lfo_wave","Square"); set(s,"lfo_delay",5.0); non(s,60); double t = 0, on = 0, full = 0; float T = .0114f / env_rate(.5f);
+      while (t < 3) { run(s,128,0); t += 128./SR; double d = fabs(s->v[0].lfo_h); if (d > .01 && !on) on = t; if (d > .985 && !full) full = t; } check("LFO Delay 5: silence, then", on, T*.25, .04); check("  full depth at, s", full, T, .06); A->destroy_instance(s); }
+    { synth_t *s = mk(); A->set_param(s,"cutoff","2"); A->set_param(s,"env_mod","5"); A->set_param(s,"env_pol","Neg"); A->set_param(s,"sustain","0"); set(s,"decay",3); non(s,60); run(s,256,0); double c0 = s->v[0].k_oct; run(s,2*SR,0); check("Neg ENV opens by ENV Mod as it falls, octaves", s->v[0].k_oct - c0, .5*.992*12, .3); A->destroy_instance(s); }
+    { double o[2]; for (int i = 0; i < 2; i++) { synth_t *s = mk(); A->set_param(s,"cutoff","0"); A->set_param(s,"key_follow","10"); non(s, 48 + 12*i); run(s,2048,0); o[i] = s->v[0].k_oct; A->destroy_instance(s); } check("Pitch Follow 10, octaves an octave", o[1]-o[0], 1.116, .01); }
+}
+static void mods(void) {
+    puts("-- wheels and MODS");
+    int silent = 0, bend = 0; for (int p = 0; p < PRESET_COUNT; p++) { synth_t *s = A->create_instance(0,0); A->set_param(s,"preset",PRESETS[p].name); A->set_param(s,"drift","0"); A->set_param(s,"lfo_wave","Sine"); A->set_param(s,"lfo_rate","8"); A->set_param(s,"env_pitch","0"); A->set_param(s,"lfo_pitch","0"); non(s,60); run(s,4096,0); double f0 = s->v[0].k_f1, hi = 0;
+        uint8_t w[3] = {0xB3,1,127}; A->on_midi(s,w,3,2); for (int i = 0; i < 200; i++) { run(s,128,0); if (s->v[0].k_f1 > hi) hi = s->v[0].k_f1; } if (fabs(12*log2(hi/f0) - .9) > .12) silent++;
+        w[2] = 0; A->on_midi(s,w,3,2); uint8_t b[3] = {0xE3,127,127}; A->on_midi(s,b,3,2); run(s,4096,0); if (fabs(12*log2(s->v[0].k_f1/f0) - 2) > .05) bend++; A->destroy_instance(s); }
+    check("patches where the mod wheel does nothing", silent, 0, 0); check("patches where the pitch wheel is not +-2", bend, 0, 0);
+    const char *m[] = {"Off","VCF","VCA","Both"}; for (int i = 0; i < 4; i++) { double g[2], o[2]; for (int q = 0; q < 2; q++) { synth_t *s = mk(); A->set_param(s,"cutoff","2"); A->set_param(s,"env_mod","5"); A->set_param(s,"vca_level","10"); A->set_param(s,"velocity",m[i]); uint8_t e[3] = {0x90,60,(uint8_t)(q ? 127 : 1)}; A->on_midi(s,e,3,0); run(s,4096,0); g[q] = s->v[0].vca2; o[q] = s->v[0].k_oct; A->destroy_instance(s); }
+        char v[64]; snprintf(v,64,"Velocity %s: soft / hard, volume CV",m[i]); check(v, g[0]/g[1], i & 2 ? .256 : 1, .01); snprintf(v,64,"Velocity %s: filter octaves between them",m[i]); check(v, o[1]-o[0], i & 1 ? 4.43 : 0, .15); }
+    for (int i = 0; i < 3; i++) { synth_t *s = mk(); A->set_param(s,"chorus","I"); if (i) A->set_param(s,"cho_speed", i == 1 ? "6.25" : "10"); non(s,60); run(s,128,0); double p = s->cho_ph; run(s,12800,0); double d = s->cho_ph - p; if (d < 0) d += 1; check(i == 0 ? "Chorus Speed as built, Hz" : i == 1 ? "Chorus Speed 6.25 = twice" : "Chorus Speed 10, Hz (wraps)", i == 2 ? fmod(d,1) : d*SR/12800, i == 0 ? .482 : i == 1 ? .964 : fmod(.482*16*12800/SR,1), .01); A->destroy_instance(s); }
 }
 static double kink(int a, int b) { double m = 0; for (int i = a; i < b; i++) { double d = fabs(buf[0][i+3] - 3*buf[0][i+2] + 3*buf[0][i+1] - buf[0][i]); if (d > m) m = d; } return m; }   /* a click on a dark sound */
 static void switches(void) {
@@ -100,7 +117,7 @@ static void robust(void) {
     puts("-- robustness"); { int k = 0; for (int p = 0; p < PRESET_COUNT; p++) { const preset_t *q = &PRESETS[p]; const float x[] = {q->mix,q->lfoP,q->envP,q->hpf,q->cut,q->res,q->lfoM,q->envM,q->kf,q->a,q->d,q->su,q->re,q->lrate,q->ldel,q->lvl};
         int z = q->r1 < 0 || q->r1 > 2 || q->r2 < 0 || q->r2 > 2 || q->w1 < 0 || q->w1 > 2 || q->w2 < 0 || q->w2 > 3 || q->xm < 0 || q->xm > 2 || fabsf(q->tune2) > 12 || fabsf(q->fine2) > 50; for (unsigned i = 0; i < sizeof x / sizeof *x; i++) z |= x[i] < 0 || x[i] > 1;
         if (z) { printf("       %s\n", q->name); k++; } } check("presets the JX panel cannot set", k, 0, 0); if (k) exit(1); }
-    int bad = 0; double worst = 0; char st[4096], st2[4096];
+    int bad = 0; double worst = 0; char st[8192], st2[8192];
     for (int p = 0; p < PRESET_COUNT; p++) { synth_t *s = A->create_instance(0,0); A->set_param(s,"preset",PRESETS[p].name); int n[6] = {36,48,55,60,64,96}; for (int i = 0; i < 6; i++) non(s,n[i]); 
         for (int r = 0; r < 2; r++) { run(s,SR/2,1); for (int i = 0; i < SR/2; i++) { double a = fabs(buf[0][i]); if (a > worst) worst = a; } for (int i = 0; i < 6; i++) nof(s,n[i]); }
         for (int i = 0; i < 6; i++) for (int j = 0; j < 4; j++) if (!isfinite(*(volatile float*)&s->v[i].s[j]) || fabsf(s->v[i].s[j]) > 20) bad++;
@@ -115,8 +132,9 @@ static void robust(void) {
         A->set_param(s,"volume","10"); for (int i = 0; i < 6; i++) non(s, 24 + xs(&g)%84); run(s,SR/4,1); for (int i = 0; i < 6; i++) if (fabsf(s->v[i].s[3]) > 50 || s->v[i].s[3] != s->v[i].s[3]) bad++; A->destroy_instance(s); }
     check("knob corners that blow up", bad, 0, 0);
     synth_t *s = A->create_instance(0,0); A->set_param(s,"state","{\"panel\":\"10\",\"preset\":\"65 Init\",\"cutoff\":\"5.0\",\"lfo_rate\":\"6.0\"}");
-    check("old set: Cutoff 5.0 keeps its Hz", CUT_F0*pow(2,CUT_OCT*s->cutoff), 60*pow(2,4.5), 8); check("old set: LFO 6.0 keeps its Hz", lfo_rate_hz(s->lfo_rate), .05*pow(600,.6), .02);
-    A->set_param(s,"state","{\"panel\":\"10\",\"preset\":\"33 C1\",\"cutoff\":\"5.3500\"}"); check("old set on a factory patch: tape value kept", s->cutoff, .535, .0006); A->destroy_instance(s);
+    check("old set: Cutoff 5.0 keeps its Hz", CUT_F0*pow(2,DAC_OCT*KNOB_DAC*s->cutoff), 60*pow(2,4.5), 8); check("old set: LFO 6.0 keeps its Hz", lfo_step(s->lfo_rate)/.0228, .05*pow(600,.6), .05);
+    A->set_param(s,"state","{\"panel\":\"10\",\"preset\":\"33 C1\",\"cutoff\":\"5.3500\"}"); check("old set on C1: becomes A1, tape value kept", s->cutoff + 10*s->preset, .5354, .0011);
+    A->set_param(s,"state","{\"panel\":\"10\",\"law\":\"2\",\"preset\":\"40 C8\",\"env_pol\":\"Neg\",\"env_mod\":\"3.0\",\"cutoff\":\"8.0\",\"attack\":\"4.7\"}"); check("law 2 set: Neg ENV, resting cutoff kept", s->cutoff, .5, .0006); check("law 2 set: attack kept, s", .0057/env_rate(s->attack), .44, .03); A->destroy_instance(s);
 }
 static void cpu(void) {
     synth_t *s = A->create_instance(0,0); A->set_param(s,"preset","A1 String I"); A->set_param(s,"resonance","5"); A->set_param(s,"wave2","Pulse"); for (int i = 0; i < 6; i++) non(s,60+4*i); run(s,SR/2,0);
@@ -147,5 +165,5 @@ int main(int c, char **v) {
             A->destroy_instance(s); } printf("%s|%.4f|%.3f|%.3f\n", PRESETS[p].name, st, pk, PRESETS[p].lvl); }
         return 0;
     }
-    waves(); filter(); envs(); switches(); robust(); cpu(); printf("%s\n", fails ? "FAILED" : "all checks passed"); return fails != 0;
+    waves(); filter(); envs(); mods(); switches(); robust(); cpu(); printf("%s\n", fails ? "FAILED" : "all checks passed"); return fails != 0;
 }

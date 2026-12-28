@@ -15,7 +15,10 @@
         "Knobs read 0-10 like",
         " the PG-200.",
         "CC64 = HOLD.",
-        "Wheel = LFO Trigger."
+        "Mod wheel: vibrato,",
+        " as on the MKS-30.",
+        "Pitch wheel: set by",
+        " Bend Range."
       ]
     },
     {
@@ -92,22 +95,32 @@
         " Fast Rnd, Rate,",
         " Delay.",
         "VCA Level.",
-        "ENV and LFO step",
-        " every 10 ms, like the",
-        " JX's CPU."
+        "Timing and steps are",
+        " the JX's own",
+        " program's."
+      ]
+    },
+    {
+      "title": "MODS",
+      "lines": [
+        "What owners add to a",
+        " JX-3P. Off = stock.",
+        "Velocity: Off, VCF",
+        " (ENV Mod), VCA",
+        " (Level) or Both.",
+        "Chorus Speed: 5 is",
+        " the original speed.",
+        "Presets leave both",
+        " as you set them."
       ]
     },
     {
       "title": "Patch",
       "lines": [
-        "01-32: preset banks",
-        " A1-B16, as on the",
-        " JX-3P panel (rebuilt).",
-        "33-64: factory bank",
-        " C1-D16, from the",
-        " original data",
-        " cassette.",
-        "65-97: JX-move",
+        "01-32: A1-B16, the",
+        " original JX-3P",
+        " patches.",
+        "33-65: JX-move",
         " originals (Init).",
         "Random, Init, Master",
         " Tune, Bend, Key",

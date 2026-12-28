@@ -3,7 +3,7 @@
    python tests/level.py write      set the trims so every patch sits at the same loudness"""
 import math,os,re,subprocess,sys,statistics as st
 R=os.path.dirname(os.path.dirname(os.path.abspath(__file__))); SRC=os.path.join(R,'src','dsp','jx-move.c'); IMG=os.environ.get('JX_GCC','gcc:13-bookworm')
-sh='''cd /r && gcc -O2 -ffast-math -std=gnu11 -w -DSRC='"../src/dsp/jx-move.c"' tests/probe.c -lm -o /tmp/p && for i in 0 20 40 60 80; do /tmp/p level $i $((i+20)) > /tmp/$i & done; wait; cat /tmp/0 /tmp/20 /tmp/40 /tmp/60 /tmp/80'''
+sh='''cd /r && gcc -O2 -ffast-math -std=gnu11 -w -DSRC='"../src/dsp/jx-move.c"' tests/probe.c -lm -o /tmp/p && for i in 0 13 26 39 52; do /tmp/p level $i $((i+13)) > /tmp/$i & done; wait; cat /tmp/0 /tmp/13 /tmp/26 /tmp/39 /tmp/52'''
 o=subprocess.run(['docker','run','--rm','--entrypoint','sh','-v',R+':/r',IMG,'-c',sh],capture_output=True,text=True,env=dict(os.environ,MSYS_NO_PATHCONV='1')); 
 if o.returncode: sys.exit(o.stderr)
 P=[]
@@ -26,4 +26,4 @@ if 'write' in sys.argv:
         if m.group(2) not in T: return m.group(0)
         n+=1; return m.group(1)+', %.1ff}'%T[m.group(2)]
     s=re.sub(r'( \{"([^"]+)",[^\n}]*?POLY_\w+)(?:, *[-\d.]+f)?\}',f,s); open(SRC,'w',encoding='utf-8',newline='').write(s); print('wrote',n)
-if 'check' in sys.argv and (S[-1]>2 or S[0]<-3 or len(P)<97): sys.exit('FAILED: patches are not level')
+if 'check' in sys.argv and (S[-1]>2 or S[0]<-3 or len(P)<65): sys.exit('FAILED: patches are not level')

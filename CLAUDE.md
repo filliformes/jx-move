@@ -11,18 +11,19 @@ Circuit facts, measured laws and what is still unsure: **`docs/jx3p-circuit.md`*
 
 ## Voice architecture (traced to the service-notes schematics — keep it that way)
 - **6-voice polyphonic** (+ Unison / Mono with last-note memory), 2 DCOs per voice.
-- **10 ms CPU loop** (`CTL_TICK` 441): envelopes, the shared LFO and the bender are refreshed
-  once per loop, per voice from its note-on (so note timing isn't quantised).
+- **CPU loop** 11.4 ms (`LOOP_TICK` 503), the program's: LFO, bender and DCO pitch once per loop, envelopes,
+  VCF and VCA twice (`HALF_TICK`), per voice from its note-on (so note timing isn't quantised).
 - **Knob smoothing**: continuous panel knobs (cutoff, resonance, env/LFO mod, pitch follow, HPF,
   source mix, VCA level, volume, sustain, LFO/ENV pitch depth, DCO-2 tune/fine, master tune) go
   through a 10 ms one-pole (`s->sm`, `SM_COEF`). Pitch + cutoff are re-applied every `KNOB_TICK`
   (32 samples) from the smoothed knobs + the held CPU-loop sources, so knob turns glide while
   env/LFO keep the 10 ms JX stepping. Render reads `s->sm.*`, never the raw knob, for these.
-- **One ADSR per voice** (linear attack, exponential decay/release: `attack_s`, `decay_tau`), fanned to
-  VCA + VCF (depth+polarity) + DCO pitch (depth+polarity). One shared LFO (sine/square/random/fast
-  random), rate **linear** in the knob, depths square-law, per-voice delay fade. Mod wheel = the JX
-  **LFO Trigger**: on a DCO whose Freq Mod LFO switch is off, vibrato = LFO Depth × wheel. No
-  velocity (the JX-3P keyboard has none). HOLD = CC64.
+- **One ADSR per voice**: every time comes from the program's rate table (`env_rate`), fanned to VCA + VCF +
+  DCO pitch. Neg polarity = `1 - env`, added. One shared LFO: triangle / square / random twice a cycle / fast
+  random, rate and depths **linear**, LFO Delay global (silent quarter, then fade). Mod wheel = MKS-30: vibrato
+  up to half of LFO Depth's range on both DCOs, whatever the patch. HOLD = CC64.
+- **MODS page** (user's choice, 2026-12-28; the only extras besides Chorus II): Velocity (MKS-30 scaling, 25 to
+  100 %, default Off) and Chorus Speed (default 5 = stock). Presets leave them alone; state saves them.
 - **VCF** = IR3109: TPT 4-pole, zero-delay feedback, saturating transistor pair in the feedback
   (`FB_SAT`, `RESO_K`), no passband makeup. CV = one DAC word clamped to 12 octaves, C104 1.4 ms.
 - **VCA** = one transistor as a variable resistor: `vca_curve` (even harmonics), then the op-amp's
@@ -47,6 +48,7 @@ Circuit facts, measured laws and what is still unsure: **`docs/jx3p-circuit.md`*
 - **pitch** "Freq Mod": lfo_pitch, env_pitch, pitch_pol, fm_lfo1, fm_env1, fm_lfo2, fm_env2, octave
 - **filter** "VCF / VCA": hpf, cutoff, resonance, lfo_mod, env_mod, key_follow, env_pol, vca_mode
 - **envlfo** "ENV / LFO": attack, decay, sustain, release, lfo_wave, lfo_rate, lfo_delay, vca_level
+- **mods** "MODS": velocity, cho_speed
 - **patch** "Patch" (last — the user wants it there): preset, rnd_patch, init, master_tune, bend_range, poly, volume, drift
 
 **Vintage-panel face (user requirement: must feel like the hardware, not a plugin).** PG-200
@@ -77,8 +79,8 @@ When changing a page's knobs, update BOTH the C `get_param("ui_hierarchy")` stri
 - Band-limiting: 4-point B-spline BLEP/BLAMP at exact event times, 2-sample latency.
   Bare-oscillator aliasing ≈ −41..−44 dB at C7 (analysis floor −47 dB).
 - **Knob laws are measured** on filmed machines (constants tagged [M] / [S] at the top of the C file).
-  `relaw()` converts saved sets from before them (state tag `"law":"2"`); never change a law without
-  bumping that tag, converting the 65 non-Roland presets, and leaving C1–D16 alone.
+  `relaw()` converts saved sets from before them (state tag `"law":"3"`, chain `relaw` then `relaw2`); never change a law without
+  bumping that tag, converting the 33 originals, and leaving A1–B16 alone.
 - Gain staging: VCA = `vca_drive(filt * vca2 * vca_level / 0.6)` — linear to 1.0, soft ceiling
   1.25 (owner's manual Note 5: Level too high distorts) — then `OUT_GAIN` 0.70 × mode gain
   (Mono 1.6, Unison 0.85), chorus 0.55 dry / 0.77 wet, `softlim()` (transparent < 0.80). Factory
@@ -100,15 +102,12 @@ When changing a page's knobs, update BOTH the C `get_param("ui_hierarchy")` stri
    a ring-mod placeholder).
 3. **VCF** — replace the ladder stand-in with a clean-room IR3109 OTA 4-pole model.
 4. **Chorus** — replace the modulated-delay stand-in with BBD companding/voicing.
-5. ~~Presets~~ — DONE: 97 patches in `PRESETS[]`: 01–32 = ROM banks A1–B16 (front-panel names,
-   RECONSTRUCTED: knobs fitted to recordings, checked on notes the fit never saw; sources per patch in
-   `docs/jx3p-circuit.md` "Preset banks A and B"; the fitter lives in the gitignored `reference/work/fit`;
-   replace with a ROM dump if one appears), 33–64 = the
-   JX-3P factory bank C1–D16,
-   decoded from Roland's factory data cassette (checksum-verified; user OK'd publishing),
-   then the `/* ── JX-move originals ── */` marker and 33 originals (Init is 65; `set_defaults`
-   finds it by name; Init is now 65, the original "Sync Sweep" became "Sync Rise"). Names must match the `preset` options in `CHAIN_PARAMS` and `module.json`.
-   Never retune factory rows to fit a law change — change the law, convert only the originals.
+5. ~~Presets~~ — DONE: 65 patches in `PRESETS[]`: 01–32 = A1–B16, Roland's exact settings from the program ROM
+   (identical to the C1–D16 cassette bank, whose slots were removed at the user's request; "C1" in an old set loads
+   A1), then the `/* ── JX-move originals ── */` marker and 33 originals (Init is 33; `set_defaults` finds it by
+   name). Names must match the `preset` options in `CHAIN_PARAMS` and `module.json`. **Never retune a Roland row**:
+   change the law, convert only the originals. ROM, listing, emulator (`reference/work/emu`) and calibration
+   (`reference/work/fit/calib.py`) are in the gitignored `reference/`: never commit them, never copy Roland's code.
 
 ## Critical constraints (Schwung)
 - `.so` MUST be named `dsp.so`; module.json `dsp:"dsp.so"`.

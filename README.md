@@ -5,8 +5,9 @@
 A faithful **Roland JX-3P** port for [Ableton Move](https://www.ableton.com/move/),
 built for the [Schwung](https://github.com/charlesvestal/schwung) framework.
 
-> Clean-room emulation modelled from the JX-3P service notes and schematics — no
-> circuit netlists or original firmware are used. Not affiliated with or endorsed by Roland.
+> Modelled from the JX-3P service notes, schematics, recordings of real units, and the behaviour of
+> the instrument's own program, which was read and run in an emulator to measure its control laws and
+> its preset settings. None of Roland's code is included. Not affiliated with or endorsed by Roland.
 
 ## Features
 
@@ -19,26 +20,23 @@ built for the [Schwung](https://github.com/charlesvestal/schwung) framework.
   tuning and 1:1 Pitch Follow across the range, bass thinning as resonance rises; plus the
   JX's single non-resonant **HPF** on the voice mix.
 - One ADSR per voice fanned to **VCA, VCF and DCO pitch** (independent depth + polarity).
-- Envelopes, LFO and all control voltages run on the JX's ~10 ms CPU loop; the VCA's RC-smoothed
-  CV keeps it click-free. One shared LFO (Sine / Square / Random / Fast Random) with a per-voice Delay.
+- **Envelopes, LFO and control voltages follow the JX's own program**: its rate table, its 11.4 ms loop,
+  its LFO Delay and polarity rules. The VCA's RC-smoothed CV keeps it click-free. One shared LFO
+  (Sine / Square / Random / Fast Random).
 - **Dual-BBD stereo chorus**: two MN3009 lines swept in opposition, 1.3 to 5.2 ms at 0.48 Hz, as
   measured on two real JX-3Ps, clipping firmly on loud chords (Off / I authentic / II deeper extra).
-- Not velocity-sensitive, like the original keyboard. HOLD pedal (CC64). Mono/Unison remember held notes.
+- Not velocity-sensitive unless you ask (see MODS), like the original keyboard. HOLD pedal (CC64).
+  Mono/Unison remember held notes.
+- **Pitch wheel** (Bend Range) and **mod wheel** (vibrato on every patch, as on the MKS-30 rack version).
+- **MODS page**, off by default: **Velocity** to the filter envelope, the VCA or both, with the MKS-30's
+  scaling, and **Chorus Speed** (5 = the original's fixed speed).
 - **Drift** modelled on the two master oscillators (DCO-1 vs DCO-2 beat slowly) plus per-voice
   filter/VCA tolerances.
-- **Preset banks A1–B16** (01–32) — the 32 ROM presets named on the JX-3P's front panel
-  (String I … Jet). No dump of the ROM is public, so these are reconstructions: each one was matched,
-  note for note, to a recording of that patch. Bank A, Synth Brass II, Fat Fifth and Sync Sweep come
-  from real JX-3Ps, the rest of bank B from Roland's own JX-03 re-issue.
-- **Even levels**: all 97 patches are trimmed to the same measured loudness, without changing their knobs.
-- **The JX-3P factory bank** — patches 33–64 are the original programmable bank C1–D16,
-  decoded from Roland's factory data cassette (every record checksum-verified, both tape copies
-  agreeing). Knob positions are the tape's own pot readings; the knob laws were measured on
-  filmed JX-3Ps (`docs/jx3p-circuit.md`), so the readings mean what they meant on the hardware.
-- **33 JX-move originals** (65–97; 65 is Init) — pads, brass, keys, bass, leads, sync/metal and FX.
-  Loading a patch keeps your octave, tuning, bend range, volume and drift.
-- **Mod wheel = the JX's LFO Trigger**: on a DCO whose LFO switch is off, the wheel brings in
-  vibrato at the patch's LFO Depth (owner's manual, Note 2).
+- **The original presets A1–B16** (01–32), String I to Jet, with Roland's exact settings for every knob
+  and switch. The factory data cassette holds the same 32 patches.
+- **33 JX-move originals** (33–65; 33 is Init) — pads, brass, keys, bass, leads, sync/metal and FX.
+  Loading a patch keeps your octave, tuning, bend range, volume, drift and MODS.
+- **Even levels**: all 65 patches are trimmed to the same measured loudness, without changing their knobs.
 
 ## Pages & controls
 
@@ -53,7 +51,8 @@ Knobs 1–8 edit the current page.
 | **Freq Mod** | LFO Depth · ENV Depth · ENV Polarity · DCO-1 LFO · DCO-1 ENV · DCO-2 LFO · DCO-2 ENV · Octave |
 | **VCF / VCA** | HPF · Cutoff Freq · Resonance · LFO Mod · ENV Mod · Pitch Follow · ENV Polarity · VCA Mode |
 | **ENV / LFO** | Attack · Decay · Sustain · Release · LFO Waveform · LFO Rate · LFO Delay Time · VCA Level |
-| **Patch** | Patch (01–97) · Random · Init · Master Tune · Bend Range · Key Assign · Volume · Drift |
+| **MODS** | Velocity · Chorus Speed |
+| **Patch** | Patch (01–65) · Random · Init · Master Tune · Bend Range · Key Assign · Volume · Drift |
 
 ## Building
 
@@ -75,7 +74,7 @@ Or install a release: download `jx-move-module.tar.gz` from the
 
 ## Status
 
-v0.1.1. The engine is checked against numbers measured on real JX-3Ps
+v0.2.0. The engine is checked against the original program's behaviour and recordings of real JX-3Ps
 (`tests/run.sh`; facts, sources and what is still unsure in `docs/jx3p-circuit.md`).
 
 ## License
